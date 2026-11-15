@@ -726,28 +726,61 @@ router.get('/transactions', adminAuth, async (req, res) => {
   const user = req.query.user;
   const from = req.query.from;
   const to = req.query.to;
+  const search = req.query.search ? String(req.query.search).toLowerCase().trim() : null;
 
   try {
     const pool = db.getPool();
     if (pool) {
-      let query = `SELECT * FROM transactions WHERE 1=1`;
+      let query = `
+        SELECT
+          t.*,
+          u.username AS customer_username,
+          u.first_name AS customer_first_name,
+          u.last_name AS customer_last_name,
+          u.email AS customer_email,
+          o.order_id AS order_activation_id,
+          o.phone AS order_phone,
+          o.country AS order_country,
+          o.service AS order_service,
+          o.operator AS order_operator,
+          o.status AS order_internal_status,
+          o.provider_status AS order_provider_status,
+          o.http_status AS order_http_status,
+          o.refund_status AS order_refund_status,
+          o.provider_data AS order_provider_data,
+          o.updated_at AS order_updated_at
+        FROM transactions t
+        LEFT JOIN users u ON t.user_id = u.id
+        LEFT JOIN orders o ON (o.reference = t.reference OR o.order_id = t.activation_id OR o.order_id = SUBSTRING(t.reference FROM 5))
+        WHERE 1=1
+      `;
       const params = [];
-      if (type) { params.push(type.toLowerCase()); query += ` AND LOWER(type) = $${params.length}`; }
-      if (status) { params.push(status.toLowerCase()); query += ` AND LOWER(status) = $${params.length}`; }
+      if (type && type !== 'all') { params.push(type.toLowerCase()); query += ` AND LOWER(t.type) = $${params.length}`; }
+      if (status && status !== 'all') { params.push(status.toLowerCase()); query += ` AND LOWER(t.status) = $${params.length}`; }
       if (user) {
         params.push(user);
-        query += ` AND (user_id::text = $${params.length} OR LOWER(user_email) = LOWER($${params.length}))`;
+        query += ` AND (t.user_id::text = $${params.length} OR LOWER(t.user_email) = LOWER($${params.length}))`;
       }
-      if (from) { params.push(new Date(from).toISOString()); query += ` AND created_at >= $${params.length}`; }
-      if (to) { params.push(new Date(to).toISOString()); query += ` AND created_at <= $${params.length}`; }
+      if (search) {
+        params.push(`%${search}%`);
+        query += ` AND (
+          LOWER(t.reference) LIKE $${params.length} OR
+          LOWER(COALESCE(t.user_email, '')) LIKE $${params.length} OR
+          LOWER(COALESCE(t.activation_id, '')) LIKE $${params.length} OR
+          LOWER(COALESCE(t.phone, '')) LIKE $${params.length} OR
+          LOWER(COALESCE(t.operator, '')) LIKE $${params.length}
+        )`;
+      }
+      if (from) { params.push(new Date(from).toISOString()); query += ` AND t.created_at >= $${params.length}`; }
+      if (to) { params.push(new Date(to).toISOString()); query += ` AND t.created_at <= $${params.length}`; }
 
       const countRes = await pool.query(`SELECT COUNT(*)::int AS total FROM (${query}) AS filtered`, params);
       const total = countRes.rows[0]?.total || 0;
 
-      query += ` ORDER BY created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+      query += ` ORDER BY t.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
       params.push(limit, (page - 1) * limit);
 
-      const rows = (await pool.query(query, params)).rows;
+      const rows = (await pool.query(query, params)).rows.map(r => formatAdminTransactionRecord(r));
       return res.status(200).json({
         success: true,
         data: rows,
@@ -755,21 +788,114 @@ router.get('/transactions', adminAuth, async (req, res) => {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
       });
     }
-    return res.status(200).json({ success: true, data: [], transactions: [], pagination: { page, limit, total: 0 } });
+
+    // In-memory fallback with full 15-field enrichment
+    let memTxs = [...(db.inMemory.transactions || [])];
+    if (type && type !== 'all') {
+      memTxs = memTxs.filter(t => String(t.type || '').toLowerCase() === String(type).toLowerCase());
+    }
+    if (status && status !== 'all') {
+      memTxs = memTxs.filter(t => String(t.status || '').toLowerCase() === String(status).toLowerCase());
+    }
+    if (user) {
+      memTxs = memTxs.filter(t => String(t.user_id) === String(user) || String(t.user_email || '').toLowerCase() === String(user).toLowerCase());
+    }
+    if (search) {
+      memTxs = memTxs.filter(t =>
+        String(t.reference || '').toLowerCase().includes(search) ||
+        String(t.user_email || '').toLowerCase().includes(search) ||
+        String(t.activation_id || '').toLowerCase().includes(search) ||
+        String(t.phone || '').toLowerCase().includes(search) ||
+        String(t.operator || '').toLowerCase().includes(search)
+      );
+    }
+    memTxs.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+    const total = memTxs.length;
+    const paged = memTxs.slice((page - 1) * limit, page * limit).map(t => formatAdminTransactionRecord(t));
+
+    return res.status(200).json({
+      success: true,
+      data: paged,
+      transactions: paged,
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 }
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Failed to retrieve transactions' });
   }
 });
+
+function formatAdminTransactionRecord(r) {
+  const u = (db.inMemory.users || []).find(x => String(x.id || x._id) === String(r.user_id));
+  const o = (db.inMemory.orders || []).find(
+    ord => ord.reference === r.reference || (r.activation_id && String(ord.order_id) === String(r.activation_id))
+  );
+
+  const customerName = [r.customer_first_name || u?.first_name, r.customer_last_name || u?.last_name]
+    .filter(Boolean)
+    .join(' ') || r.customer_username || u?.username || r.user_email || 'Customer';
+
+  let sanitizedLogs = r.provider_response || r.order_provider_data || o?.provider_data || null;
+  if (typeof sanitizedLogs === 'string') {
+    try { sanitizedLogs = JSON.parse(sanitizedLogs); } catch (_) {}
+  }
+  if (fivesim && typeof fivesim.sanitizeProviderResponse === 'function' && sanitizedLogs) {
+    sanitizedLogs = fivesim.sanitizeProviderResponse(sanitizedLogs, {
+      httpStatus: r.http_status || r.order_http_status || o?.http_status || null,
+      providerStatus: r.provider_status || r.order_provider_status || o?.provider_status || null,
+    });
+  }
+
+  return {
+    id: r.id,
+    reference: r.reference,
+    userId: String(r.user_id || ''),
+    customerName,
+    customerEmail: r.customer_email || r.user_email || u?.email || '',
+    customer: {
+      id: String(r.user_id || ''),
+      name: customerName,
+      username: r.customer_username || u?.username || '',
+      email: r.customer_email || r.user_email || u?.email || '',
+    },
+    country: r.country || r.order_country || o?.country || null,
+    service: r.service || r.order_service || o?.service || null,
+    operator: r.operator || r.order_operator || o?.operator || null,
+    amount: parseFloat(r.amount || 0),
+    absAmount: Math.abs(parseFloat(r.amount || 0)),
+    type: r.type,
+    provider: r.provider || '5sim',
+    activationId: r.activation_id || r.order_activation_id || o?.order_id || null,
+    phone: r.phone || r.order_phone || o?.phone || null,
+    status: String(r.status || 'UNKNOWN').toUpperCase(),
+    internalStatus: String(r.status || 'UNKNOWN').toUpperCase(),
+    providerStatus: r.provider_status || r.order_provider_status || o?.provider_status || null,
+    httpStatus: r.http_status || r.order_http_status || o?.http_status || null,
+    refundStatus: r.refund_status || r.order_refund_status || o?.refund_status || 'NONE',
+    reason: r.reason || '',
+    providerResponse: sanitizedLogs,
+    stateHistory: r.state_history || o?.state_history || [],
+    createdAt: r.created_at,
+    updatedAt: r.updated_at || r.order_updated_at || o?.updated_at || r.created_at,
+  };
+}
 
 // GET /api/admin/transactions/:id
 router.get('/transactions/:id', adminAuth, async (req, res) => {
   try {
     const pool = db.getPool();
     if (pool) {
-      const rows = (await pool.query(`SELECT * FROM transactions WHERE id = $1 OR reference = $1 LIMIT 1`, [req.params.id])).rows;
+      const rows = (await pool.query(`SELECT * FROM transactions WHERE id::text = $1 OR reference = $1 LIMIT 1`, [req.params.id])).rows;
       if (rows.length) {
-        return res.status(200).json({ success: true, data: rows[0], transaction: rows[0] });
+        const formatted = formatAdminTransactionRecord(rows[0]);
+        return res.status(200).json({ success: true, data: formatted, transaction: formatted });
       }
+    }
+    const memTx = (db.inMemory.transactions || []).find(
+      t => String(t.id) === String(req.params.id) || String(t.reference) === String(req.params.id)
+    );
+    if (memTx) {
+      const formatted = formatAdminTransactionRecord(memTx);
+      return res.status(200).json({ success: true, data: formatted, transaction: formatted });
     }
     return res.status(404).json({ success: false, error: 'Transaction not found' });
   } catch (err) {
@@ -783,20 +909,80 @@ router.patch('/transactions/:id/status', adminAuth, async (req, res) => {
   if (!status) {
     return res.status(400).json({ success: false, error: 'Status is required' });
   }
+  const targetState = String(status).toUpperCase();
   try {
     const pool = db.getPool();
     if (pool) {
-      const result = await pool.query(
-        `UPDATE transactions SET status = $1 WHERE id = $2 OR reference = $2 RETURNING *`,
-        [status.toLowerCase(), req.params.id]
-      );
-      if (result.rows.length) {
-        return res.status(200).json({ success: true, message: 'Transaction status updated', data: result.rows[0], transaction: result.rows[0] });
+      const existingRes = await pool.query(`SELECT * FROM transactions WHERE id::text = $1 OR reference = $1 LIMIT 1`, [req.params.id]);
+      if (!existingRes.rows.length) {
+        return res.status(404).json({ success: false, error: 'Transaction not found' });
       }
+      const current = existingRes.rows[0];
+      if (!db.canTransitionState(current.status, targetState)) {
+        return res.status(400).json({
+          success: false,
+          error: `Invalid state transition from ${current.status} to ${targetState}`,
+        });
+      }
+      const result = await pool.query(
+        `UPDATE transactions SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
+        [targetState, current.id]
+      );
+      return res.status(200).json({
+        success: true,
+        message: 'Transaction status updated',
+        data: formatAdminTransactionRecord(result.rows[0]),
+        transaction: formatAdminTransactionRecord(result.rows[0]),
+      });
     }
-    return res.status(404).json({ success: false, error: 'Transaction not found' });
+
+    const memTx = (db.inMemory.transactions || []).find(
+      t => String(t.id) === String(req.params.id) || String(t.reference) === String(req.params.id)
+    );
+    if (!memTx) {
+      return res.status(404).json({ success: false, error: 'Transaction not found' });
+    }
+    if (!db.canTransitionState(memTx.status, targetState)) {
+      return res.status(400).json({
+        success: false,
+        error: `Invalid state transition from ${memTx.status} to ${targetState}`,
+      });
+    }
+    memTx.status = targetState;
+    memTx.updated_at = new Date().toISOString();
+    const formatted = formatAdminTransactionRecord(memTx);
+    return res.status(200).json({ success: true, message: 'Transaction status updated', data: formatted, transaction: formatted });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Failed to update transaction status' });
+  }
+});
+
+// POST /api/admin/transactions/:id/reconcile — Reconcile a single transaction (Phase 9)
+router.post('/transactions/:id/reconcile', adminAuth, async (req, res) => {
+  try {
+    const result = await db.reconcileSingleTransaction(req.params.id, fivesim);
+    if (result.status === 'NOT_FOUND') {
+      return res.status(404).json({ success: false, error: result.error });
+    }
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message || 'Failed to reconcile transaction' });
+  }
+});
+
+// POST /api/admin/fivesim/reconcile — Batch reconcile all UNKNOWN / stuck transactions (Phase 9)
+router.post('/fivesim/reconcile', adminAuth, async (req, res) => {
+  try {
+    const summary = await db.reconcileUnknownTransactions(fivesim);
+    return res.status(200).json({
+      success: true,
+      ...summary,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message || 'Batch reconciliation failed' });
   }
 });
 
@@ -806,64 +992,85 @@ router.patch('/transactions/:id/status', adminAuth, async (req, res) => {
    GET /api/admin/fivesim/orders/:orderId
 ====================================================================== */
 
-// Helper to reconstruct single order shape and enrich live
+// Helper to reconstruct single order shape and enrich live with all 15 Phase 7 fields
 async function reconstructAndEnrichOrder(row, fivesimClient) {
-  let orderId = row.order_id;
+  let orderId = row.order_id || row.activation_id;
   if (!orderId) {
     const match = String(row.reference || '').match(/(?:5SIM-ACT-|BUY-)([A-Za-z0-9_-]+)/i) || String(row.reference || '').match(/\d{6,}/);
     orderId = match ? (match[1] || match[0]) : (row.reference ? row.reference.replace(/^(5SIM-ACT-|BUY-)/, '') : String(row.tx_id || row.id));
   }
 
-  let service = row.service || 'whatsapp';
-  let country = row.country || 'canada';
+  let service = row.service || row.tx_service || 'whatsapp';
+  let country = row.country || row.tx_country || 'usa';
+  let operator = row.operator || row.tx_operator || null;
   if (row.reason) {
     const svcMatch = row.reason.match(/for\s+([A-Za-z0-9_]+)/i);
-    if (!row.service && svcMatch) service = svcMatch[1].toLowerCase();
-    const cntMatch = row.reason.match(/\(([^)]+)\)/);
-    if (!row.country && cntMatch) country = cntMatch[1].toLowerCase();
+    if (!row.service && !row.tx_service && svcMatch) service = svcMatch[1].toLowerCase();
+    const cntMatch = row.reason.match(/\(([^)/]+)(?:\/\s*([A-Za-z0-9_]+))?\)/);
+    if (!row.country && !row.tx_country && cntMatch && cntMatch[1]) country = cntMatch[1].trim().toLowerCase();
+    if (!operator && cntMatch && cntMatch[2]) operator = cntMatch[2].trim().toLowerCase();
   }
+  if (!operator) operator = 'any';
 
-  const hasCustomer = Boolean(row.username || row.u_email || row.user_email || row.first_name || row.last_name);
+  const hasCustomer = Boolean(row.username || row.u_email || row.user_email || row.first_name || row.last_name || row.user_id);
   const customer = hasCustomer ? {
     id: String(row.user_id || ''),
-    name: [row.first_name, row.last_name].filter(Boolean).join(' ') || row.username || 'Customer',
+    name: [row.first_name, row.last_name].filter(Boolean).join(' ') || row.username || row.user_email || 'Customer',
     username: row.username || ((row.u_email || row.user_email) ? String(row.u_email || row.user_email).split('@')[0] : 'user'),
     email: row.u_email || row.user_email || ''
   } : null;
 
-  const purchasedAt = row.tx_created_at ? new Date(row.tx_created_at).toISOString() : (row.order_created_at ? new Date(row.order_created_at).toISOString() : (row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString()));
+  const purchasedAt = row.tx_created_at
+    ? new Date(row.tx_created_at).toISOString()
+    : (row.order_created_at ? new Date(row.order_created_at).toISOString() : (row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString()));
+  const updatedAt = row.order_updated_at
+    ? new Date(row.order_updated_at).toISOString()
+    : (row.tx_updated_at ? new Date(row.tx_updated_at).toISOString() : (row.updated_at ? new Date(row.updated_at).toISOString() : purchasedAt));
   const expiresAt = row.expires_at ? new Date(row.expires_at).toISOString() : new Date(new Date(purchasedAt).getTime() + 20 * 60 * 1000).toISOString();
 
-  let fallbackStatus = 'PENDING';
-  if (row.order_status) {
-    fallbackStatus = String(row.order_status).toUpperCase();
-  } else if (String(row.tx_status || row.status).toLowerCase() === 'success' || String(row.tx_status || row.status).toLowerCase() === 'completed') {
-    fallbackStatus = 'FINISHED';
-  } else if (row.tx_status || row.status) {
-    fallbackStatus = String(row.tx_status || row.status).toUpperCase();
+  // Authoritative Internal Transaction Status (Phase 3 & Phase 7)
+  // Never assume FINISHED if there is no phone number allocated!
+  const rawInternal = String(row.order_status || row.tx_status || row.status || 'UNKNOWN').toUpperCase();
+  const hasPhone = db.isValidPhoneNumber(row.phone || row.tx_phone);
+  let internalStatus = rawInternal;
+
+  if (['SUCCESS', 'COMPLETED'].includes(rawInternal)) {
+    internalStatus = hasPhone ? db.TX_STATES.SUCCESSFUL : db.TX_STATES.UNKNOWN;
+  } else if (rawInternal === 'FINISHED' && !hasPhone) {
+    internalStatus = db.TX_STATES.UNKNOWN;
+  }
+
+  let providerStatus = row.provider_status || row.tx_provider_status || (rawInternal !== 'UNKNOWN' ? rawInternal : 'UNKNOWN');
+  let httpStatus = row.http_status || row.tx_http_status || null;
+  let refundStatus = row.refund_status || row.tx_refund_status || (internalStatus === 'REFUNDED' ? 'REFUNDED' : (internalStatus === 'FAILED' ? 'RELEASED' : (internalStatus === 'UNKNOWN' ? 'PENDING_RECONCILIATION' : 'DEBITED')));
+
+  let rawProviderData = row.provider_data || row.tx_provider_response || null;
+  if (typeof rawProviderData === 'string') {
+    try { rawProviderData = JSON.parse(rawProviderData); } catch (_) {}
   }
 
   let fallbackSms = [];
   let fallbackOtp = row.sms_code || null;
-  if (row.provider_data) {
-    try {
-      const pData = typeof row.provider_data === 'string' ? JSON.parse(row.provider_data) : row.provider_data;
-      if (pData && Array.isArray(pData.sms) && pData.sms.length > 0) {
-        fallbackSms = pData.sms.map(s => ({
-          sender: s.sender || '5sim',
-          text: s.text || s.message || '',
-          message: s.message || s.text || '',
-          code: s.code || '',
-          date: s.date || s.created_at || purchasedAt
-        }));
-        if (!fallbackOtp && fallbackSms[0].code) {
-          fallbackOtp = String(fallbackSms[0].code);
-        }
+  if (rawProviderData && typeof rawProviderData === 'object') {
+    if (!httpStatus && rawProviderData.httpStatus) httpStatus = rawProviderData.httpStatus;
+    if ((!providerStatus || providerStatus === 'UNKNOWN') && (rawProviderData.providerStatus || rawProviderData.status)) {
+      providerStatus = rawProviderData.providerStatus || rawProviderData.status;
+    }
+    if (Array.isArray(rawProviderData.sms) && rawProviderData.sms.length > 0) {
+      fallbackSms = rawProviderData.sms.map(s => ({
+        sender: s.sender || '5sim',
+        text: s.text || s.message || '',
+        message: s.message || s.text || '',
+        code: s.code || '',
+        date: s.date || s.created_at || purchasedAt
+      }));
+      if (!fallbackOtp && fallbackSms[0].code) {
+        fallbackOtp = String(fallbackSms[0].code);
       }
-      if (pData && pData.expires && !row.expires_at) {
-        row.expires_at = pData.expires;
-      }
-    } catch (_) {}
+    }
+    if (rawProviderData.expires && !row.expires_at) {
+      row.expires_at = rawProviderData.expires;
+    }
   }
   if (fallbackOtp && fallbackSms.length === 0) {
     fallbackSms = [{
@@ -875,33 +1082,56 @@ async function reconstructAndEnrichOrder(row, fivesimClient) {
     }];
   }
 
+  const sanitizedLogs = (fivesimClient && typeof fivesimClient.sanitizeProviderResponse === 'function' && rawProviderData)
+    ? fivesimClient.sanitizeProviderResponse(rawProviderData, { httpStatus, providerStatus })
+    : rawProviderData;
+
+  const isRealActivationId = orderId && !String(orderId).startsWith('UNKNOWN-') && !String(orderId).startsWith('FAILED-') && !String(orderId).startsWith('TX-5SIM-');
+
   const orderItem = {
-    orderId: String(orderId),
+    orderId: isRealActivationId ? String(orderId) : '—',
+    activationId: isRealActivationId ? String(orderId) : null,
+    lookupKey: String(row.reference || orderId || row.tx_id || row.id),
     transactionId: String(row.tx_id || row.id || ''),
     reference: row.reference || `5SIM-ACT-${orderId}`,
     customer,
+    customerName: customer ? customer.name : 'Customer',
+    customerId: customer ? customer.id : '',
     service,
     country,
-    operator: row.operator || 'virtual8',
-    phone: row.phone || '—',
+    operator,
+    provider: row.provider || '5sim',
+    phone: (row.phone || row.tx_phone) || '—',
     amount: Math.abs(parseFloat(row.amount || 0)),
+    status: internalStatus,
+    internalStatus,
+    providerStatus: providerStatus || '—',
+    httpStatus: httpStatus || (internalStatus === 'SUCCESSFUL' ? 200 : null),
+    refundStatus,
+    providerResponse: sanitizedLogs,
+    stateHistory: row.state_history || row.tx_state_history || [],
     purchasedAt,
+    createdAt: purchasedAt,
+    updatedAt,
     expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : expiresAt,
-    status: fallbackStatus,
     otp: fallbackOtp ? String(fallbackOtp) : null,
     sms: fallbackSms
   };
 
-  // Live 5sim enrichment
-  if (fivesimClient && typeof fivesimClient.checkOrder === 'function' && orderId && !isNaN(Number(orderId))) {
+  // Live 5sim enrichment only when a real numeric activationId exists
+  if (fivesimClient && typeof fivesimClient.checkOrder === 'function' && isRealActivationId && !isNaN(Number(orderId))) {
     try {
       const live = await Promise.race([
         fivesimClient.checkOrder(orderId),
         new Promise((_, reject) => setTimeout(() => reject(new Error('5sim timeout')), 1800))
       ]);
       if (live && typeof live === 'object') {
-        if (live.status) orderItem.status = String(live.status).toUpperCase();
-        if (live.phone) orderItem.phone = live.phone;
+        if (live.status) {
+          orderItem.providerStatus = String(live.status).toUpperCase();
+        }
+        if (live.phone && db.isValidPhoneNumber(live.phone)) {
+          orderItem.phone = live.phone;
+        }
         if (live.operator) orderItem.operator = live.operator;
         if (live.product) orderItem.service = live.product;
         if (live.country) orderItem.country = live.country;
@@ -922,24 +1152,17 @@ async function reconstructAndEnrichOrder(row, fivesimClient) {
         }
         try {
           if (live.status) {
-            await db.updateOrderStatus(orderId, orderItem.status, orderItem.otp, live);
+            await db.updateOrderStatus(orderId, orderItem.providerStatus, orderItem.otp, live);
           }
         } catch (_) {}
       }
-    } catch (_) {
-      // Documented fallback behaviour:
-      // If the live 5SIM request fails for an individual order:
-      // - Use the last recorded purchase-time status.
-      // - Return otp as null.
-      orderItem.status = fallbackStatus;
-      orderItem.otp = null;
-    }
+    } catch (_) {}
   }
 
   return orderItem;
 }
 
-// GET /api/admin/fivesim/orders (PDF Page 6)
+// GET /api/admin/fivesim/orders (PDF Page 6 + Phase 7 15-field specification)
 router.get('/fivesim/orders', adminAuth, async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page || 1, 10) || 1);
   const limit = Math.max(1, parseInt(req.query.limit || 20, 10) || 20);
@@ -957,7 +1180,7 @@ router.get('/fivesim/orders', adminAuth, async (req, res) => {
 
     if (pool) {
       let whereClauses = [
-        `(t.type IN ('debit', 'purchase') OR t.reference LIKE 'BUY-%' OR t.reference LIKE '5SIM-%' OR LOWER(t.reason) LIKE '%virtual number%' OR LOWER(t.reason) LIKE '%activation%')`
+        `(t.type IN ('debit', 'purchase') OR t.reference LIKE 'BUY-%' OR t.reference LIKE 'TX-5SIM-%' OR t.reference LIKE '5SIM-%' OR LOWER(t.reason) LIKE '%virtual number%' OR LOWER(t.reason) LIKE '%activation%')`
       ];
       let params = [];
 
@@ -966,30 +1189,32 @@ router.get('/fivesim/orders', adminAuth, async (req, res) => {
         whereClauses.push(`(t.user_id::text = $${params.length} OR LOWER(t.user_email) = LOWER($${params.length}))`);
       }
 
-      if (filterCountry) {
+      if (filterCountry && filterCountry !== 'all') {
         params.push(`%${filterCountry}%`);
-        whereClauses.push(`(LOWER(COALESCE(o.country, t.reason, '')) LIKE $${params.length})`);
+        whereClauses.push(`(LOWER(COALESCE(o.country, t.country, t.reason, '')) LIKE $${params.length})`);
       }
 
-      if (filterProduct) {
+      if (filterProduct && filterProduct !== 'all') {
         params.push(`%${filterProduct}%`);
-        whereClauses.push(`(LOWER(COALESCE(o.service, t.reason, '')) LIKE $${params.length})`);
+        whereClauses.push(`(LOWER(COALESCE(o.service, t.service, t.reason, '')) LIKE $${params.length})`);
       }
 
-      if (filterOperator) {
+      if (filterOperator && filterOperator !== 'all') {
         params.push(`%${filterOperator}%`);
-        whereClauses.push(`(LOWER(COALESCE(o.operator, '')) LIKE $${params.length})`);
+        whereClauses.push(`(LOWER(COALESCE(o.operator, t.operator, '')) LIKE $${params.length})`);
       }
 
       if (filterStatus && filterStatus !== 'all') {
         if (filterStatus === 'successful' || filterStatus === 'completed' || filterStatus === 'finished') {
-          whereClauses.push(`(UPPER(COALESCE(o.status, t.status, '')) IN ('FINISHED', 'COMPLETED', 'SUCCESS', '6', '10'))`);
+          whereClauses.push(`(UPPER(COALESCE(o.status, t.status, '')) IN ('SUCCESSFUL', 'FINISHED', 'COMPLETED', 'SUCCESS', '6', '10'))`);
         } else if (filterStatus === 'banned') {
-          whereClauses.push(`(UPPER(COALESCE(o.status, '')) IN ('BANNED', '8'))`);
+          whereClauses.push(`(UPPER(COALESCE(o.status, o.provider_status, t.provider_status, '')) IN ('BANNED', '8'))`);
         } else if (filterStatus === 'cancelled' || filterStatus === 'canceled' || filterStatus === 'expired') {
-          whereClauses.push(`(UPPER(COALESCE(o.status, t.status, '')) IN ('CANCELED', 'CANCELLED', 'TIMEOUT', 'EXPIRED', 'FAILED', '2'))`);
-        } else if (filterStatus === 'pending' || filterStatus === 'received' || filterStatus === 'active') {
-          whereClauses.push(`(UPPER(COALESCE(o.status, t.status, '')) IN ('RECEIVED', 'PENDING', 'ACTIVE', 'WAITING', '1', '3'))`);
+          whereClauses.push(`(UPPER(COALESCE(o.status, t.status, '')) IN ('CANCELED', 'CANCELLED', 'TIMEOUT', 'EXPIRED', 'FAILED', 'REFUNDED', '2'))`);
+        } else if (filterStatus === 'pending' || filterStatus === 'received' || filterStatus === 'active' || filterStatus === 'processing') {
+          whereClauses.push(`(UPPER(COALESCE(o.status, t.status, '')) IN ('RECEIVED', 'PENDING', 'PROCESSING', 'ACTIVE', 'WAITING', '1', '3'))`);
+        } else if (filterStatus === 'unknown') {
+          whereClauses.push(`(UPPER(COALESCE(o.status, t.status, '')) = 'UNKNOWN')`);
         } else {
           params.push(filterStatus.toUpperCase());
           whereClauses.push(`(UPPER(COALESCE(o.status, t.status, '')) = $${params.length})`);
@@ -1002,19 +1227,29 @@ router.get('/fivesim/orders', adminAuth, async (req, res) => {
           LOWER(COALESCE(u.username, '')) LIKE $${params.length} OR
           LOWER(COALESCE(u.email, t.user_email, '')) LIKE $${params.length} OR
           LOWER(CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, ''))) LIKE $${params.length} OR
-          LOWER(COALESCE(o.order_id, '')) LIKE $${params.length} OR
+          LOWER(COALESCE(o.order_id, t.activation_id, '')) LIKE $${params.length} OR
           LOWER(COALESCE(t.reference, '')) LIKE $${params.length} OR
-          LOWER(COALESCE(o.phone, '')) LIKE $${params.length} OR
-          LOWER(COALESCE(o.service, t.reason, '')) LIKE $${params.length} OR
-          LOWER(COALESCE(o.country, t.reason, '')) LIKE $${params.length}
+          LOWER(COALESCE(o.phone, t.phone, '')) LIKE $${params.length} OR
+          LOWER(COALESCE(o.operator, t.operator, '')) LIKE $${params.length} OR
+          LOWER(COALESCE(o.service, t.service, t.reason, '')) LIKE $${params.length} OR
+          LOWER(COALESCE(o.country, t.country, t.reason, '')) LIKE $${params.length}
         )`);
       }
 
-      const countSql = `
-        SELECT COUNT(DISTINCT t.id)::int AS total
+      const joinClause = `
         FROM transactions t
         LEFT JOIN users u ON t.user_id = u.id
-        LEFT JOIN orders o ON (o.order_id = SUBSTRING(t.reference FROM 5) OR o.order_id = t.reference OR o.order_id = SUBSTRING(t.reference FROM 10))
+        LEFT JOIN orders o ON (
+          o.reference = t.reference OR
+          o.order_id = t.activation_id OR
+          o.order_id = SUBSTRING(t.reference FROM 5) OR
+          o.order_id = t.reference
+        )
+      `;
+
+      const countSql = `
+        SELECT COUNT(DISTINCT t.id)::int AS total
+        ${joinClause}
         WHERE ${whereClauses.join(' AND ')}
       `;
       const countRes = await pool.query(countSql, params);
@@ -1030,7 +1265,18 @@ router.get('/fivesim/orders', adminAuth, async (req, res) => {
           t.amount,
           t.status AS tx_status,
           t.reason,
+          t.country AS tx_country,
+          t.service AS tx_service,
+          t.operator AS tx_operator,
+          t.activation_id,
+          t.phone AS tx_phone,
+          t.provider_status AS tx_provider_status,
+          t.http_status AS tx_http_status,
+          t.refund_status AS tx_refund_status,
+          t.provider_response AS tx_provider_response,
+          t.state_history AS tx_state_history,
           t.created_at AS tx_created_at,
+          t.updated_at AS tx_updated_at,
           u.username,
           u.first_name,
           u.last_name,
@@ -1041,12 +1287,16 @@ router.get('/fivesim/orders', adminAuth, async (req, res) => {
           o.service,
           o.operator,
           o.status AS order_status,
+          o.provider_status,
+          o.http_status,
+          o.refund_status,
           o.sms_code,
+          o.provider,
           o.provider_data,
-          o.created_at AS order_created_at
-        FROM transactions t
-        LEFT JOIN users u ON t.user_id = u.id
-        LEFT JOIN orders o ON (o.order_id = SUBSTRING(t.reference FROM 5) OR o.order_id = t.reference OR o.order_id = SUBSTRING(t.reference FROM 10))
+          o.state_history,
+          o.created_at AS order_created_at,
+          o.updated_at AS order_updated_at
+        ${joinClause}
         WHERE ${whereClauses.join(' AND ')}
         ORDER BY t.created_at DESC
         LIMIT $${params.length + 1} OFFSET $${params.length + 2}
@@ -1055,17 +1305,17 @@ router.get('/fivesim/orders', adminAuth, async (req, res) => {
       reconstructedList = await Promise.all(rows.map(r => reconstructAndEnrichOrder(r, fivesim)));
     } else {
       let txs = (db.inMemory.transactions || []).filter(t => 
-        t.type === 'debit' || t.type === 'purchase' || String(t.reference).startsWith('BUY-') || String(t.reference).startsWith('5SIM-')
+        t.type === 'debit' || t.type === 'purchase' || String(t.reference).startsWith('BUY-') || String(t.reference).startsWith('TX-5SIM-') || String(t.reference).startsWith('5SIM-')
       );
 
       // Join with in-memory orders & users
       let combinedRows = txs.map(t => {
         const refStr = String(t.reference || '');
-        const extractedOrderId = refStr.replace(/^(5SIM-ACT-|BUY-)/, '');
+        const extractedOrderId = t.activation_id || refStr.replace(/^(5SIM-ACT-|BUY-)/, '');
         const memOrder = (db.inMemory.orders || []).find(o =>
-          String(o.order_id) === extractedOrderId ||
-          String(o.order_id) === refStr ||
-          (extractedOrderId && refStr.includes(String(o.order_id)))
+          o.reference === refStr ||
+          String(o.order_id) === String(extractedOrderId) ||
+          String(o.order_id) === refStr
         );
         const u = (db.inMemory.users || []).find(x => String(x.id || x._id) === String(t.user_id || memOrder?.user_id));
         return {
@@ -1076,37 +1326,57 @@ router.get('/fivesim/orders', adminAuth, async (req, res) => {
           amount: t.amount ?? memOrder?.amount,
           tx_status: t.status,
           reason: t.reason,
+          tx_country: t.country,
+          tx_service: t.service,
+          tx_operator: t.operator,
+          activation_id: t.activation_id,
+          tx_phone: t.phone,
+          tx_provider_status: t.provider_status,
+          tx_http_status: t.http_status,
+          tx_refund_status: t.refund_status,
+          tx_provider_response: t.provider_response,
+          tx_state_history: t.state_history,
           tx_created_at: t.created_at,
+          tx_updated_at: t.updated_at,
           username: u?.username,
           first_name: u?.first_name || u?.firstName,
           last_name: u?.last_name || u?.lastName,
           u_email: u?.email,
-          order_id: memOrder?.order_id || extractedOrderId,
-          phone: memOrder?.phone,
-          country: memOrder?.country,
-          service: memOrder?.service,
-          operator: memOrder?.operator,
-          order_status: memOrder?.status,
+          order_id: memOrder?.order_id || t.activation_id || null,
+          phone: memOrder?.phone || t.phone,
+          country: memOrder?.country || t.country,
+          service: memOrder?.service || t.service,
+          operator: memOrder?.operator || t.operator,
+          order_status: memOrder?.status || t.status,
+          provider_status: memOrder?.provider_status || t.provider_status,
+          http_status: memOrder?.http_status || t.http_status,
+          refund_status: memOrder?.refund_status || t.refund_status,
           sms_code: memOrder?.sms_code,
-          provider_data: memOrder?.provider_data,
-          order_created_at: memOrder?.created_at
+          provider: memOrder?.provider || t.provider || '5sim',
+          provider_data: memOrder?.provider_data || t.provider_response,
+          state_history: memOrder?.state_history || t.state_history,
+          order_created_at: memOrder?.created_at,
+          order_updated_at: memOrder?.updated_at
         };
       });
 
       // Also include any inMemory.orders that didn't have a matching transaction entry
       for (const o of (db.inMemory.orders || [])) {
-        const alreadyIncluded = combinedRows.some(r => String(r.order_id) === String(o.order_id));
+        const alreadyIncluded = combinedRows.some(
+          r => (r.order_id && String(r.order_id) === String(o.order_id)) || (o.reference && r.reference === o.reference)
+        );
         if (!alreadyIncluded) {
           const u = (db.inMemory.users || []).find(x => String(x.id || x._id) === String(o.user_id));
           combinedRows.push({
             tx_id: `tx_${o.id || o.order_id}`,
-            reference: `BUY-${o.order_id}`,
+            reference: o.reference || `BUY-${o.order_id}`,
             user_id: o.user_id,
             user_email: o.user_email,
             amount: o.amount,
             tx_status: o.status,
-            reason: `Virtual number for ${o.service || 'whatsapp'} (${o.country || 'canada'})`,
+            reason: `Virtual number for ${o.service || 'whatsapp'} (${o.country || 'usa'} / ${o.operator || 'any'})`,
             tx_created_at: o.created_at,
+            tx_updated_at: o.updated_at,
             username: u?.username,
             first_name: u?.first_name || u?.firstName,
             last_name: u?.last_name || u?.lastName,
@@ -1117,9 +1387,15 @@ router.get('/fivesim/orders', adminAuth, async (req, res) => {
             service: o.service,
             operator: o.operator,
             order_status: o.status,
+            provider_status: o.provider_status,
+            http_status: o.http_status,
+            refund_status: o.refund_status,
             sms_code: o.sms_code,
+            provider: o.provider || '5sim',
             provider_data: o.provider_data,
-            order_created_at: o.created_at
+            state_history: o.state_history,
+            order_created_at: o.created_at,
+            order_updated_at: o.updated_at
           });
         }
       }
@@ -1133,31 +1409,35 @@ router.get('/fivesim/orders', adminAuth, async (req, res) => {
           (item.customer && (String(item.customer.id) === filterUser || String(item.customer.email).toLowerCase() === filterUser.toLowerCase()))
         );
       }
-      if (filterCountry) {
+      if (filterCountry && filterCountry !== 'all') {
         allReconstructed = allReconstructed.filter(item => String(item.country || '').toLowerCase().includes(filterCountry));
       }
-      if (filterProduct) {
+      if (filterProduct && filterProduct !== 'all') {
         allReconstructed = allReconstructed.filter(item => String(item.service || '').toLowerCase().includes(filterProduct));
       }
-      if (filterOperator) {
+      if (filterOperator && filterOperator !== 'all') {
         allReconstructed = allReconstructed.filter(item => String(item.operator || '').toLowerCase().includes(filterOperator));
       }
       if (filterStatus && filterStatus !== 'all') {
         allReconstructed = allReconstructed.filter(item => {
           const st = String(item.status || '').toUpperCase();
+          const pSt = String(item.providerStatus || '').toUpperCase();
           if (filterStatus === 'successful' || filterStatus === 'completed' || filterStatus === 'finished') {
-            return ['FINISHED', 'COMPLETED', 'SUCCESS', '6', '10'].includes(st);
+            return ['SUCCESSFUL', 'FINISHED', 'COMPLETED', 'SUCCESS', '6', '10'].includes(st);
           }
           if (filterStatus === 'banned') {
-            return ['BANNED', '8'].includes(st);
+            return ['BANNED', '8'].includes(st) || pSt === 'BANNED';
           }
           if (filterStatus === 'cancelled' || filterStatus === 'canceled' || filterStatus === 'expired') {
-            return ['CANCELED', 'CANCELLED', 'TIMEOUT', 'EXPIRED', 'FAILED', '2'].includes(st);
+            return ['CANCELED', 'CANCELLED', 'TIMEOUT', 'EXPIRED', 'FAILED', 'REFUNDED', '2'].includes(st);
           }
-          if (filterStatus === 'pending' || filterStatus === 'received' || filterStatus === 'active') {
-            return ['RECEIVED', 'PENDING', 'ACTIVE', 'WAITING', '1', '3'].includes(st);
+          if (filterStatus === 'pending' || filterStatus === 'received' || filterStatus === 'active' || filterStatus === 'processing') {
+            return ['RECEIVED', 'PENDING', 'PROCESSING', 'ACTIVE', 'WAITING', '1', '3'].includes(st) || (st === 'SUCCESSFUL' && pSt === 'PENDING');
           }
-          return st.toLowerCase() === filterStatus;
+          if (filterStatus === 'unknown') {
+            return st === 'UNKNOWN';
+          }
+          return st.toLowerCase() === filterStatus || pSt.toLowerCase() === filterStatus;
         });
       }
       if (search) {
@@ -1170,7 +1450,8 @@ router.get('/fivesim/orders', adminAuth, async (req, res) => {
           const ph = String(item.phone || '').toLowerCase();
           const svc = String(item.service || '').toLowerCase();
           const cnt = String(item.country || '').toLowerCase();
-          return n.includes(search) || u.includes(search) || e.includes(search) || oid.includes(search) || ref.includes(search) || ph.includes(search) || svc.includes(search) || cnt.includes(search);
+          const op = String(item.operator || '').toLowerCase();
+          return n.includes(search) || u.includes(search) || e.includes(search) || oid.includes(search) || ref.includes(search) || ph.includes(search) || svc.includes(search) || cnt.includes(search) || op.includes(search);
         });
       }
 
@@ -1198,11 +1479,11 @@ router.get('/fivesim/orders', adminAuth, async (req, res) => {
   }
 });
 
-// GET /api/admin/fivesim/orders/:orderId (PDF Page 7)
+// GET /api/admin/fivesim/orders/:orderId (PDF Page 7 + Phase 7 detail modal)
 router.get('/fivesim/orders/:orderId', adminAuth, async (req, res) => {
   const orderId = String(req.params.orderId || '').trim();
   if (!orderId || orderId === 'undefined' || orderId === 'null' || orderId === '—') {
-    return res.status(400).json({ success: false, error: 'Valid 5sim order ID is required.' });
+    return res.status(400).json({ success: false, error: 'Valid 5sim order ID or reference is required.' });
   }
 
   try {
@@ -1219,7 +1500,18 @@ router.get('/fivesim/orders/:orderId', adminAuth, async (req, res) => {
           t.amount,
           t.status AS tx_status,
           t.reason,
+          t.country AS tx_country,
+          t.service AS tx_service,
+          t.operator AS tx_operator,
+          t.activation_id,
+          t.phone AS tx_phone,
+          t.provider_status AS tx_provider_status,
+          t.http_status AS tx_http_status,
+          t.refund_status AS tx_refund_status,
+          t.provider_response AS tx_provider_response,
+          t.state_history AS tx_state_history,
           t.created_at AS tx_created_at,
+          t.updated_at AS tx_updated_at,
           u.username,
           u.first_name,
           u.last_name,
@@ -1230,13 +1522,24 @@ router.get('/fivesim/orders/:orderId', adminAuth, async (req, res) => {
           o.service,
           o.operator,
           o.status AS order_status,
+          o.provider_status,
+          o.http_status,
+          o.refund_status,
           o.sms_code,
+          o.provider,
           o.provider_data,
-          o.created_at AS order_created_at
+          o.state_history,
+          o.created_at AS order_created_at,
+          o.updated_at AS order_updated_at
         FROM transactions t
         LEFT JOIN users u ON t.user_id = u.id
-        LEFT JOIN orders o ON (o.order_id = SUBSTRING(t.reference FROM 5) OR o.order_id = t.reference OR o.order_id = SUBSTRING(t.reference FROM 10))
-        WHERE (o.order_id = $1 OR t.reference = $2 OR t.reference = $3 OR t.reference = $1 OR t.reference LIKE $4)
+        LEFT JOIN orders o ON (
+          o.reference = t.reference OR
+          o.order_id = t.activation_id OR
+          o.order_id = SUBSTRING(t.reference FROM 5) OR
+          o.order_id = t.reference
+        )
+        WHERE (o.order_id = $1 OR t.activation_id = $1 OR t.reference = $2 OR t.reference = $3 OR t.reference = $1 OR t.reference LIKE $4)
         LIMIT 1
       `;
       const resQuery = await pool.query(q, [orderId, `BUY-${orderId}`, `5SIM-ACT-${orderId}`, `%${orderId}%`]);
@@ -1247,12 +1550,13 @@ router.get('/fivesim/orders/:orderId', adminAuth, async (req, res) => {
         const qOrd = `
           SELECT
             o.id AS tx_id,
-            CONCAT('5SIM-ACT-', o.order_id) AS reference,
+            COALESCE(o.reference, CONCAT('5SIM-ACT-', o.order_id)) AS reference,
             o.user_id,
             o.user_email,
             o.amount,
             o.status AS tx_status,
             o.created_at AS tx_created_at,
+            o.updated_at AS tx_updated_at,
             u.username,
             u.first_name,
             u.last_name,
@@ -1263,12 +1567,18 @@ router.get('/fivesim/orders/:orderId', adminAuth, async (req, res) => {
             o.service,
             o.operator,
             o.status AS order_status,
+            o.provider_status,
+            o.http_status,
+            o.refund_status,
             o.sms_code,
+            o.provider,
             o.provider_data,
-            o.created_at AS order_created_at
+            o.state_history,
+            o.created_at AS order_created_at,
+            o.updated_at AS order_updated_at
           FROM orders o
           LEFT JOIN users u ON o.user_id = u.id
-          WHERE o.order_id = $1
+          WHERE o.order_id = $1 OR o.reference = $1
           LIMIT 1
         `;
         const resOrd = await pool.query(qOrd, [orderId]);
@@ -1279,31 +1589,39 @@ router.get('/fivesim/orders/:orderId', adminAuth, async (req, res) => {
     }
 
     if (!row) {
-      const memOrder = (db.inMemory.orders || []).find(o => String(o.order_id) === orderId);
+      const memOrder = (db.inMemory.orders || []).find(
+        o => String(o.order_id) === orderId || String(o.reference) === orderId
+      );
       const memTx = (db.inMemory.transactions || []).find(t => {
         const ref = String(t.reference || '');
-        const metaOrderId = t.metadata?.orderId ? String(t.metadata.orderId) : '';
-        return metaOrderId === orderId || ref === orderId || ref === `BUY-${orderId}` || ref === `5SIM-ACT-${orderId}` || ref.includes(orderId);
+        const actId = t.activation_id ? String(t.activation_id) : '';
+        return actId === orderId || ref === orderId || ref === `BUY-${orderId}` || ref === `5SIM-ACT-${orderId}` || (memOrder && ref === memOrder.reference);
       });
       if (memOrder || memTx) {
         const u = (db.inMemory.users || []).find(x => String(x.id || x._id) === String(memOrder?.user_id || memTx?.user_id));
         row = {
-          order_id: memOrder?.order_id || orderId,
+          order_id: memOrder?.order_id || memTx?.activation_id || orderId,
           tx_id: memTx?.id || (memOrder ? `tx_${memOrder.id || orderId}` : ''),
-          reference: memTx?.reference || `5SIM-ACT-${orderId}`,
+          reference: memTx?.reference || memOrder?.reference || `5SIM-ACT-${orderId}`,
           user_id: memOrder?.user_id || memTx?.user_id,
           user_email: memOrder?.user_email || memTx?.user_email,
-          phone: memOrder?.phone,
-          country: memOrder?.country,
-          service: memOrder?.service,
-          operator: memOrder?.operator,
+          phone: memOrder?.phone || memTx?.phone,
+          country: memOrder?.country || memTx?.country,
+          service: memOrder?.service || memTx?.service,
+          operator: memOrder?.operator || memTx?.operator,
           amount: memOrder?.amount ?? memTx?.amount,
-          order_status: memOrder?.status,
-          tx_status: memTx?.status,
+          order_status: memOrder?.status || memTx?.status,
+          tx_status: memTx?.status || memOrder?.status,
+          provider_status: memOrder?.provider_status || memTx?.provider_status,
+          http_status: memOrder?.http_status || memTx?.http_status,
+          refund_status: memOrder?.refund_status || memTx?.refund_status,
           reason: memTx?.reason,
           sms_code: memOrder?.sms_code,
-          provider_data: memOrder?.provider_data,
+          provider: memOrder?.provider || memTx?.provider || '5sim',
+          provider_data: memOrder?.provider_data || memTx?.provider_response,
+          state_history: memOrder?.state_history || memTx?.state_history,
           created_at: memOrder?.created_at || memTx?.created_at,
+          order_updated_at: memOrder?.updated_at || memTx?.updated_at,
           username: u?.username,
           first_name: u?.first_name || u?.firstName,
           last_name: u?.last_name || u?.lastName,

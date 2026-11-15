@@ -34,6 +34,11 @@ app.get('/healthz', (req, res) => {
   res.json({ status: 'healthy' });
 });
 
+// Serve registration page at /register and /register.html (preserves ?ref= query parameters)
+app.get(['/register', '/register.html'], (req, res) => {
+  res.sendFile(path.join(__dirname, 'signup.html'));
+});
+
 // Serve frontend static assets from root folder
 app.use(express.static(__dirname));
 
@@ -83,6 +88,11 @@ app.post('/api/login', (req, res) => {
 });
 
 app.post('/api/signup', (req, res) => {
+  req.url = '/signup';
+  authRoutes(req, res);
+});
+
+app.post('/api/register', (req, res) => {
   req.url = '/signup';
   authRoutes(req, res);
 });

@@ -145,6 +145,35 @@ function initForm() {
         return;
     }
 
+    // Capture ?ref= query parameter from URL and preserve across registration
+    try {
+        const params = new URLSearchParams(window.location.search || "");
+        const urlRef = (
+            params.get("ref") ||
+            params.get("referral") ||
+            params.get("referral_code") ||
+            params.get("referralCode") ||
+            ""
+        ).trim();
+        const refInput = document.getElementById("referral_code");
+        if (urlRef) {
+            sessionStorage.setItem("nuraxq_referral_code", urlRef);
+            if (refInput) refInput.value = urlRef;
+        } else {
+            const storedRef = (sessionStorage.getItem("nuraxq_referral_code") || "").trim();
+            if (storedRef && refInput && !refInput.value.trim()) {
+                refInput.value = storedRef;
+            }
+        }
+        if (refInput) {
+            refInput.addEventListener("input", () => {
+                const val = refInput.value.trim();
+                if (val) sessionStorage.setItem("nuraxq_referral_code", val);
+                else sessionStorage.removeItem("nuraxq_referral_code");
+            });
+        }
+    } catch (_) {}
+
     let isSubmitting = false;
 
     form.addEventListener("submit", async function (event) {
@@ -165,7 +194,9 @@ function initForm() {
             document.getElementById("accept_terms")?.checked;
 
 
-        const referralCode = document.getElementById("referral_code")?.value.trim();
+        const rawInputRef = document.getElementById("referral_code")?.value.trim() || "";
+        const storedSessionRef = (sessionStorage.getItem("nuraxq_referral_code") || "").trim();
+        const referralCode = rawInputRef || storedSessionRef;
 
         // ==============================
         // Validation
@@ -273,7 +304,8 @@ function initForm() {
                 phoneNumber,
                 phone: phoneNumber,
                 referral_code: referralCode,
-                referralCode: referralCode
+                referralCode: referralCode,
+                ref: referralCode
             });
 
             showToast(
@@ -326,6 +358,7 @@ function initForm() {
                 localStorage.setItem('primes_activity', JSON.stringify(activity.slice(0, 100)));
             } catch (_) {}
 
+            sessionStorage.removeItem("nuraxq_referral_code");
             form.reset();
 
             setTimeout(() => {

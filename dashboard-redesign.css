@@ -2857,17 +2857,46 @@ body.dark-theme aside .mode-dot {
   .dash-header .logo {
     display: inline-flex !important;
     align-items: center !important;
-    height: 40px !important;
-    max-height: 40px !important;
+    justify-content: center !important;
+    width: 168px !important;
+    max-width: 168px !important;
+    min-width: 145px !important;
+    height: 44px !important;
+    max-height: 44px !important;
+    overflow: hidden !important;
   }
 
   .dash-header .logo img,
   .dash-header .logo .nuraxq-logo,
   .dash-header .logo .nuraxq-theme-logo {
-    height: 36px !important;
-    max-height: 36px !important;
+    height: 156px !important;
+    max-height: none !important;
     width: auto !important;
-    max-width: 155px !important;
+    max-width: none !important;
+    object-fit: contain !important;
+    flex-shrink: 0 !important;
+  }
+
+  aside .sidebar-brand-link {
+    width: 185px !important;
+    max-width: 195px !important;
+    min-width: 150px !important;
+    height: 46px !important;
+    max-height: 46px !important;
+    overflow: hidden !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  aside .sidebar-brand-link .sidebar-logo,
+  aside .sidebar-logo {
+    height: 168px !important;
+    max-height: none !important;
+    width: auto !important;
+    max-width: none !important;
+    object-fit: contain !important;
+    flex-shrink: 0 !important;
   }
 
     .header-right {
@@ -3321,12 +3350,20 @@ body.dark-theme aside .mode-dot {
     min-height: 56px !important;
     justify-content: space-between !important;
   }
+  .dash-header .logo {
+    width: 138px !important;
+    max-width: 138px !important;
+    min-width: 120px !important;
+    height: 40px !important;
+    max-height: 40px !important;
+  }
   .dash-header .logo img,
   .dash-header .logo .nuraxq-logo,
   .dash-header .logo .nuraxq-theme-logo {
-    height: 32px !important;
-    max-height: 32px !important;
-    max-width: 125px !important;
+    height: 130px !important;
+    max-height: none !important;
+    width: auto !important;
+    max-width: none !important;
   }
 
   .header-left {
@@ -3421,6 +3458,23 @@ body.dark-theme aside .mode-dot {
 @media (max-width: 375px) {
   .dash-header {
     padding: 6px 8px !important;
+  }
+
+  .dash-header .logo {
+    width: 124px !important;
+    max-width: 124px !important;
+    min-width: 110px !important;
+    height: 36px !important;
+    max-height: 36px !important;
+  }
+
+  .dash-header .logo img,
+  .dash-header .logo .nuraxq-logo,
+  .dash-header .logo .nuraxq-theme-logo {
+    height: 116px !important;
+    max-height: none !important;
+    width: auto !important;
+    max-width: none !important;
   }
 
   .header-right {

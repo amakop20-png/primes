@@ -16,11 +16,9 @@ router.get('/', authenticate, async (req, res) => {
     const refCode = await db.ensureUserReferralCode(userId, user.username);
     const stats = await db.getReferralStats(userId);
 
-    // Build absolute referral link using the real deployed domain or request host
-    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-    const host = req.headers['x-forwarded-host'] || req.get('host') || 'nuraxq.com';
-    const origin = req.headers.origin || `${proto}://${host}`;
-    const referralLink = `${origin}/signup.html?ref=${encodeURIComponent(refCode)}`;
+    // Build production referral link pointing to https://nuraxq.com/register?ref=ACTUAL_USER_REFERRAL_CODE
+    const publicBaseUrl = String(process.env.PUBLIC_SITE_URL || 'https://nuraxq.com').replace(/\/+$/, '');
+    const referralLink = refCode ? `${publicBaseUrl}/register?ref=${encodeURIComponent(refCode)}` : null;
 
     return res.status(200).json({
       success: true,

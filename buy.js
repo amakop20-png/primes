@@ -1008,34 +1008,60 @@ async function loadProducts(country) {
             .map(([key, info]) => {
                 let priceUSD = 0;
                 let priceNGN = 0;
+                let maxPriceNGN = 0;
+                let maxPriceUSD = 0;
+                let hasMultiplePrices = false;
                 let qty = parseInt(info.Qty || info.count || info.qty || info.quantity || 0, 10);
                 let category = (info.Category || info.category || 'activation').toLowerCase();
-                const isNativeNGN = String(info.currency || '').toUpperCase() === 'NGN';
+                let isNativeNGN = String(info.currency || '').toUpperCase() === 'NGN';
 
                 if (isNativeNGN && (info.cost !== undefined || info.Cost !== undefined)) {
                     priceNGN = parseFloat(info.cost !== undefined ? info.cost : info.Cost) || 0;
                     priceUSD = info.Price !== undefined ? parseFloat(info.Price) : (priceNGN / convRate);
+                    maxPriceNGN = parseFloat(info.maxCostNGN || priceNGN) || priceNGN;
+                    maxPriceUSD = maxPriceNGN / convRate;
+                    hasMultiplePrices = maxPriceNGN > priceNGN;
                 } else if (info.cost !== undefined && info.Price !== undefined) {
                     priceNGN = parseFloat(info.cost) || 0;
                     priceUSD = parseFloat(info.Price) || 0;
+                    maxPriceNGN = parseFloat(info.maxCostNGN || priceNGN) || priceNGN;
+                    maxPriceUSD = maxPriceNGN / convRate;
+                    hasMultiplePrices = maxPriceNGN > priceNGN;
                 } else if (info.cost !== undefined || info.rate !== undefined) {
                     priceNGN = parseFloat(info.cost || info.rate || 0);
                     priceUSD = priceNGN / convRate;
+                    maxPriceNGN = priceNGN;
+                    maxPriceUSD = priceUSD;
                 } else if (info.Price !== undefined || info.price !== undefined || info.Cost !== undefined) {
                     priceUSD = parseFloat(info.Price || info.price || info.Cost || 0);
                     priceNGN = priceUSD * convRate;
+                    maxPriceNGN = priceNGN;
+                    maxPriceUSD = priceUSD;
                 } else {
                     const operators = Object.values(info).filter(v => v && typeof v === 'object');
                     if (operators.length > 0) {
-                        const validUsdPrices = operators.map(op => parseFloat(op.Price || op.price || 0)).filter(p => p > 0);
-                        const validNgnPrices = operators.map(op => parseFloat(op.cost || op.rate || op.Cost || 0)).filter(p => p > 0);
+                        const inStockOps = operators.filter(op => parseInt(op.count ?? op.qty ?? op.quantity ?? 0, 10) > 0);
+                        const priceOps = inStockOps.length > 0 ? inStockOps : operators;
+
+                        const validUsdPrices = priceOps.map(op => parseFloat(op.Price || op.price || 0)).filter(p => p > 0);
+                        const validNgnPrices = priceOps.map(op => parseFloat(op.cost || op.costNGN || op.Cost || 0)).filter(p => p > 0);
 
                         priceUSD = validUsdPrices.length > 0 ? Math.min(...validUsdPrices) : 0;
                         priceNGN = validNgnPrices.length > 0 ? Math.min(...validNgnPrices) : 0;
+                        maxPriceNGN = validNgnPrices.length > 0 ? Math.max(...validNgnPrices) : priceNGN;
+                        maxPriceUSD = validUsdPrices.length > 0 ? Math.max(...validUsdPrices) : priceUSD;
 
-                        if (priceNGN === 0 && priceUSD > 0) priceNGN = priceUSD * convRate;
-                        if (priceUSD === 0 && priceNGN > 0) priceUSD = priceNGN / convRate;
+                        if (priceNGN === 0 && priceUSD > 0) {
+                            priceNGN = priceUSD * convRate;
+                            maxPriceNGN = maxPriceUSD * convRate;
+                        }
+                        if (priceUSD === 0 && priceNGN > 0) {
+                            priceUSD = priceNGN / convRate;
+                            maxPriceUSD = maxPriceNGN / convRate;
+                            isNativeNGN = true;
+                        }
 
+                        hasMultiplePrices = maxPriceNGN > priceNGN;
                         qty = operators.reduce((sum, op) => sum + parseInt(op.count || op.qty || op.quantity || 0, 10), 0);
                         category = (operators[0].category || 'activation').toLowerCase();
                     }
@@ -1047,6 +1073,9 @@ async function loadProducts(country) {
                     price: priceNGN,
                     priceUSD,
                     priceNGN,
+                    maxPriceNGN: maxPriceNGN || priceNGN,
+                    maxPriceUSD: maxPriceUSD || priceUSD,
+                    hasMultiplePrices,
                     isNativeNGN,
                     qty,
                     category

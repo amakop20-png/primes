@@ -97,12 +97,13 @@ function copyToClipboard(text, label = 'Copied') {
 function statusBadge(status) {
   const s = String(status || '').toUpperCase().trim();
   let cls = 'badge-pending';
-  if (s === 'RECEIVED' || s === 'SUCCESS' || s === 'ACTIVE') cls = 'badge-received';
+  if (s === 'RECEIVED' || s === 'SUCCESS' || s === 'SUCCESSFUL' || s === 'ACTIVE') cls = 'badge-received';
   else if (s === 'FINISHED' || s === 'COMPLETED') cls = 'badge-finished';
-  else if (s === 'CANCELED' || s === 'CANCELLED') cls = 'badge-canceled';
+  else if (s === 'CANCELED' || s === 'CANCELLED' || s === 'REFUNDED') cls = 'badge-canceled';
   else if (s === 'TIMEOUT' || s === 'EXPIRED') cls = 'badge-expired';
   else if (s === 'BANNED' || s === 'FAILED') cls = 'badge-banned';
-  return '<span class="status-badge ' + cls + '">' + escapeHTML(status || 'Pending') + '</span>';
+  else if (s === 'UNKNOWN') cls = 'badge-expired';
+  return '<span class="status-badge ' + cls + '">' + escapeHTML(status || 'PENDING') + '</span>';
 }
 
 /* ════════════════════════════════════
@@ -1307,28 +1308,37 @@ function getFiveSimOrderId(o) {
 function normalizeActivationStatus(rawStatus) {
   const raw = String(rawStatus || '').trim();
   const s = raw.toUpperCase();
-  if (['FINISHED', 'COMPLETED', 'SUCCESS', '6', '10'].includes(s)) {
-    return { category: 'successful', label: 'Successful', badgeClass: 'badge-finished' };
+  if (['FINISHED', 'COMPLETED', 'SUCCESS', 'SUCCESSFUL', '6', '10'].includes(s)) {
+    return { category: 'successful', label: 'SUCCESSFUL', badgeClass: 'badge-finished' };
   }
   if (s === 'RECEIVED') {
-    return { category: 'received', label: 'Received', badgeClass: 'badge-received' };
+    return { category: 'received', label: 'RECEIVED', badgeClass: 'badge-received' };
+  }
+  if (s === 'UNKNOWN') {
+    return { category: 'unknown', label: 'UNKNOWN', badgeClass: 'badge-expired' };
+  }
+  if (s === 'PROCESSING') {
+    return { category: 'pending', label: 'PROCESSING', badgeClass: 'badge-pending' };
+  }
+  if (s === 'REFUNDED') {
+    return { category: 'refunded', label: 'REFUNDED', badgeClass: 'badge-canceled' };
   }
   if (['BANNED', '8'].includes(s)) {
-    return { category: 'banned', label: 'Banned', badgeClass: 'badge-banned' };
+    return { category: 'banned', label: 'BANNED', badgeClass: 'badge-banned' };
   }
   if (['CANCELED', 'CANCELLED', '2'].includes(s)) {
-    return { category: 'cancelled', label: 'Cancelled', badgeClass: 'badge-canceled' };
+    return { category: 'cancelled', label: 'CANCELLED', badgeClass: 'badge-canceled' };
   }
   if (['TIMEOUT', 'EXPIRED'].includes(s)) {
-    return { category: 'expired', label: 'Expired', badgeClass: 'badge-expired' };
+    return { category: 'expired', label: 'EXPIRED', badgeClass: 'badge-expired' };
   }
   if (s === 'FAILED') {
-    return { category: 'failed', label: 'Failed', badgeClass: 'badge-banned' };
+    return { category: 'failed', label: 'FAILED', badgeClass: 'badge-banned' };
   }
   if (['PENDING', 'WAITING', 'ACTIVE', '1', ''].includes(s)) {
-    return { category: 'pending', label: 'Pending', badgeClass: 'badge-pending' };
+    return { category: 'pending', label: 'PENDING', badgeClass: 'badge-pending' };
   }
-  return { category: 'pending', label: raw, badgeClass: 'badge-pending' };
+  return { category: 'unknown', label: raw || 'UNKNOWN', badgeClass: 'badge-expired' };
 }
 
 function updateOrderKpiCards(stats = null) {
@@ -1352,32 +1362,38 @@ function updateOrderKpiCards(stats = null) {
 function buildOrderRowCellsHtml(o, displayIndex) {
   const activationId = getFiveSimOrderId(o) || '—';
   const txId = String(o.transactionId || o.reference || '—');
+  const lookupKey = (activationId && activationId !== '—') ? activationId : txId;
   const hasCustomerObj = o.customer && typeof o.customer === 'object';
   const cName = hasCustomerObj
     ? (o.customer.name || [o.customer.firstName, o.customer.lastName].filter(Boolean).join(' ') || o.customer.username || 'Customer')
     : (o.username || o.userName || (o.customer === null ? 'Unavailable' : 'Customer'));
+  const cId = hasCustomerObj ? (o.customer.id || o.customer._id || '') : (o.userId || '');
   const cUsername = hasCustomerObj
     ? (o.customer.username || (o.customer.email ? o.customer.email.split('@')[0] : ''))
     : (o.username || (o.userEmail ? o.userEmail.split('@')[0] : ''));
   const userEmail = escapeHTML((hasCustomerObj ? o.customer.email : null) || o.userEmail || o.email || '—');
   const phone = escapeHTML(o.phone || '—');
   const country = escapeHTML(String(o.country || '—').toUpperCase());
-  const operator = escapeHTML(String(o.operator || 'any').toLowerCase());
+  const operator = escapeHTML(String(o.operator || '—').toLowerCase());
   const service = escapeHTML(String(o.service || o.product || '—'));
   const amountVal = parseFloat(o.amount ?? o.amountNGN ?? 0);
   const amountStr = '₦' + amountVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const norm = normalizeActivationStatus(o.status);
+  const norm = normalizeActivationStatus(o.internalStatus || o.status);
+  const providerStatus = o.providerStatus ? escapeHTML(String(o.providerStatus)) : '';
+  const httpStatus = o.httpStatus ? escapeHTML(String(o.httpStatus)) : '';
+  const refundStatus = o.refundStatus && o.refundStatus !== 'NONE' ? escapeHTML(String(o.refundStatus)) : '';
 
   const smsList = Array.isArray(o.sms) ? o.sms : [];
   const smsCode = o.otp || o.smsCode || (smsList[0] && (smsList[0].code || smsList[0].otp)) || '';
   const hasSms = Boolean(smsCode && smsCode !== '—');
-  const isChecking = checkingOrderIds.has(activationId);
+  const isChecking = checkingOrderIds.has(lookupKey);
 
   return `
     <td style="color:var(--muted);font-size:12px;">${displayIndex}</td>
     <td>
       <span style="font-family:monospace;font-size:12px;font-weight:700;color:var(--text);">${escapeHTML(activationId)}</span>
       ${activationId !== '—' ? `<button class="copy-btn" onclick="copyToClipboard('${escapeHTML(activationId)}', 'Order ID')" title="Copy 5sim Order ID"><i class="ph ph-copy"></i></button>` : ''}
+      <div style="font-size:10px;color:var(--muted);">Provider: ${escapeHTML(o.provider || '5sim')}</div>
     </td>
     <td>
       <span style="font-family:monospace;font-size:11.5px;color:var(--muted);">${escapeHTML(txId)}</span>
@@ -1385,6 +1401,7 @@ function buildOrderRowCellsHtml(o, displayIndex) {
     <td>
       <strong style="color:var(--text);font-size:13px;">${escapeHTML(cName)}</strong>
       ${cUsername ? `<div style="font-size:11px;color:var(--muted);">@${escapeHTML(cUsername)}</div>` : ''}
+      ${cId ? `<div style="font-size:10px;font-family:monospace;color:var(--muted);">ID: ${escapeHTML(String(cId))}</div>` : ''}
     </td>
     <td style="font-size:12px;color:var(--muted);">${userEmail}</td>
     <td>
@@ -1394,18 +1411,23 @@ function buildOrderRowCellsHtml(o, displayIndex) {
     <td><span style="font-size:12px;font-weight:700;color:var(--muted);">${country}</span></td>
     <td>
       <span style="font-size:12px;font-weight:600;color:var(--text);text-transform:capitalize;">${service}</span>
-      <div style="font-size:11px;color:var(--muted);text-transform:lowercase;">${operator}</div>
+      <div style="font-size:11px;color:var(--muted);font-family:monospace;text-transform:lowercase;">${operator}</div>
     </td>
     <td style="color:var(--amber);font-weight:700;font-size:13px;">${amountStr}</td>
     <td>
-      <span class="status-badge ${norm.badgeClass}" style="text-transform:capitalize;">${escapeHTML(norm.label)}</span>
+      <span class="status-badge ${norm.badgeClass}">${escapeHTML(norm.label)}</span>
+      ${providerStatus ? `<div style="font-size:10px;color:var(--muted);margin-top:2px;">Prov: ${providerStatus}${httpStatus ? ` (HTTP ${httpStatus})` : ''}</div>` : ''}
+      ${refundStatus ? `<div style="font-size:10px;color:var(--amber);font-weight:600;margin-top:2px;">Wallet: ${refundStatus}</div>` : ''}
     </td>
-    <td style="font-size:11px;color:var(--muted);">${fmt(o.purchasedAt || o.createdAt)}</td>
+    <td style="font-size:11px;color:var(--muted);">
+      <div>${fmt(o.purchasedAt || o.createdAt)}</div>
+      ${o.updatedAt ? `<div style="font-size:10px;opacity:0.8;">Upd: ${fmt(o.updatedAt)}</div>` : ''}
+    </td>
     <td>
       <div style="display:inline-flex;align-items:center;gap:6px;">
         ${hasSms ? `<span style="font-family:monospace;font-weight:800;color:var(--green);font-size:12px;background:var(--surface-2);padding:2px 6px;border-radius:4px;" title="Received OTP">${escapeHTML(String(smsCode))}</span>` : ''}
-        <button type="button" class="tbl-btn tbl-btn-view" data-details-order-id="${escapeHTML(activationId)}" onclick="viewOrderDetail('${escapeHTML(activationId)}')" title="View complete order details"><i class="ph ph-eye"></i> Details</button>
-        <button type="button" class="tbl-btn" data-check-order-id="${escapeHTML(activationId)}" onclick="checkLiveOrderStatus('${escapeHTML(activationId)}', this)" ${isChecking ? 'disabled' : ''} title="Check live provider status">${isChecking ? '<i class="ph ph-spinner spinning"></i> Checking...' : '<i class="ph ph-arrows-clockwise"></i> Check'}</button>
+        <button type="button" class="tbl-btn tbl-btn-view" data-details-order-id="${escapeHTML(lookupKey)}" onclick="viewOrderDetail('${escapeHTML(lookupKey)}')" title="View complete order &amp; diagnostic details"><i class="ph ph-eye"></i> Details</button>
+        <button type="button" class="tbl-btn" data-check-order-id="${escapeHTML(lookupKey)}" onclick="checkLiveOrderStatus('${escapeHTML(lookupKey)}', this)" ${isChecking ? 'disabled' : ''} title="Check live provider status">${isChecking ? '<i class="ph ph-spinner spinning"></i> Checking...' : '<i class="ph ph-arrows-clockwise"></i> Check'}</button>
       </div>
     </td>
   `;
@@ -1426,7 +1448,7 @@ function renderOrdersTable(orders = allOrders, stats = null) {
   }
 
   tbody.innerHTML = orders.map((o, i) => {
-    const activationId = getFiveSimOrderId(o) || '—';
+    const activationId = getFiveSimOrderId(o) || String(o.transactionId || o.reference || '—');
     const displayIndex = (currentOrderPage - 1) * orderPageSize + (i + 1);
     return `<tr data-order-row-id="${escapeHTML(activationId)}" data-order-index="${displayIndex}">${buildOrderRowCellsHtml(o, displayIndex)}</tr>`;
   }).join('');
@@ -1447,12 +1469,21 @@ function mergeOrderData(existing, incoming, fallbackOrderId) {
     customer: next.customer !== undefined ? next.customer : (base.customer !== undefined ? base.customer : null),
     service: next.service || next.product || base.service || base.product || '—',
     country: next.country || base.country || '—',
-    operator: next.operator || base.operator || 'any',
+    operator: next.operator || base.operator || '—',
+    provider: next.provider || base.provider || '5sim',
     phone: next.phone || base.phone || '—',
     amount: next.amount !== undefined && next.amount !== null ? next.amount : (base.amount ?? base.amountNGN ?? 0),
     purchasedAt: next.purchasedAt || base.purchasedAt || next.createdAt || base.createdAt || null,
+    createdAt: next.createdAt || base.createdAt || next.purchasedAt || base.purchasedAt || null,
+    updatedAt: next.updatedAt || base.updatedAt || null,
     expiresAt: next.expiresAt !== undefined ? next.expiresAt : (base.expiresAt || null),
-    status: next.status || base.status || 'PENDING',
+    status: next.internalStatus || next.status || base.internalStatus || base.status || 'PENDING',
+    internalStatus: next.internalStatus || next.status || base.internalStatus || base.status || 'PENDING',
+    providerStatus: next.providerStatus !== undefined ? next.providerStatus : (base.providerStatus || null),
+    httpStatus: next.httpStatus !== undefined ? next.httpStatus : (base.httpStatus || null),
+    refundStatus: next.refundStatus !== undefined ? next.refundStatus : (base.refundStatus || 'NONE'),
+    providerResponse: next.providerResponse !== undefined ? next.providerResponse : (base.providerResponse || null),
+    stateHistory: Array.isArray(next.stateHistory) ? next.stateHistory : (Array.isArray(base.stateHistory) ? base.stateHistory : []),
     otp: next.otp !== undefined ? next.otp : (base.otp ?? null),
     sms: Array.isArray(next.sms) ? next.sms : (Array.isArray(base.sms) ? base.sms : [])
   };
@@ -1511,6 +1542,7 @@ function renderOrderDetailsModalContent(orderObj) {
   const orderId = getFiveSimOrderId(o) || '—';
   const txId = o.transactionId || '—';
   const reference = o.reference || '—';
+  const provider = o.provider || '5sim';
   const service = o.service || o.product || '—';
   const country = o.country ? String(o.country).toUpperCase() : '—';
   const operator = o.operator ? String(o.operator).toLowerCase() : '—';
@@ -1518,8 +1550,13 @@ function renderOrderDetailsModalContent(orderObj) {
   const amountVal = parseFloat(o.amount ?? o.amountNGN ?? 0);
   const amountStr = '₦' + amountVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const purchasedAtStr = o.purchasedAt || o.createdAt ? fmt(o.purchasedAt || o.createdAt) : '—';
+  const updatedAtStr = o.updatedAt ? fmt(o.updatedAt) : purchasedAtStr;
   const expiresAtStr = o.expiresAt ? fmt(o.expiresAt) : '—';
-  const norm = normalizeActivationStatus(o.status);
+  const internalStatus = o.internalStatus || o.status || 'UNKNOWN';
+  const providerStatus = o.providerStatus || '—';
+  const httpStatus = o.httpStatus !== undefined && o.httpStatus !== null ? String(o.httpStatus) : '—';
+  const refundStatus = o.refundStatus || 'NONE';
+  const norm = normalizeActivationStatus(internalStatus);
 
   // 1. Customer Information Section
   const cust = o.customer && typeof o.customer === 'object' ? o.customer : null;
@@ -1533,7 +1570,7 @@ function renderOrderDetailsModalContent(orderObj) {
           <i class="ph ph-user"></i> Customer Information
         </div>
         <div style="padding:10px 12px; border-radius:8px; background:var(--surface); border:1px dashed var(--border); color:var(--muted); font-size:12.5px;">
-          <i class="ph ph-info"></i> Customer information is unavailable for this order.
+          <i class="ph ph-info"></i> Customer information is unavailable for this order (User ID: ${escapeHTML(String(o.userId || '—'))}).
         </div>
       </div>
     `;
@@ -1541,7 +1578,7 @@ function renderOrderDetailsModalContent(orderObj) {
     const custName = cust.name || [cust.firstName, cust.lastName].filter(Boolean).join(' ') || '—';
     const custUsername = cust.username ? `@${cust.username}` : '—';
     const custEmail = cust.email || '—';
-    const custId = cust.id || cust._id || '—';
+    const custId = cust.id || cust._id || o.userId || '—';
 
     customerSectionHtml = `
       <div class="order-detail-section">
@@ -1554,6 +1591,10 @@ function renderOrderDetailsModalContent(orderObj) {
             <div class="order-detail-value">${escapeHTML(custName)}</div>
           </div>
           <div class="order-detail-item">
+            <div class="order-detail-label">Customer ID</div>
+            <div class="order-detail-value" style="font-family:monospace; font-size:12px;">${escapeHTML(String(custId))}</div>
+          </div>
+          <div class="order-detail-item">
             <div class="order-detail-label">Username</div>
             <div class="order-detail-value">${escapeHTML(custUsername)}</div>
           </div>
@@ -1561,72 +1602,86 @@ function renderOrderDetailsModalContent(orderObj) {
             <div class="order-detail-label">Email Address</div>
             <div class="order-detail-value">${escapeHTML(custEmail)}</div>
           </div>
-          <div class="order-detail-item">
-            <div class="order-detail-label">Customer ID</div>
-            <div class="order-detail-value" style="font-family:monospace; font-size:12px;">${escapeHTML(String(custId))}</div>
-          </div>
         </div>
       </div>
     `;
   }
 
-  // 2. Order Information Section
+  // 2. Order & Transaction Information Section (All 15 Phase 7 fields)
   const orderSectionHtml = `
     <div class="order-detail-section">
       <div class="order-detail-section-header">
-        <i class="ph ph-phone-call"></i> Order Information
+        <i class="ph ph-phone-call"></i> Order &amp; Provider State Details
       </div>
       <div class="order-detail-grid">
         <div class="order-detail-item">
-          <div class="order-detail-label">5SIM Order ID</div>
-          <div class="order-detail-value" style="font-family:monospace;">
-            ${escapeHTML(String(orderId))}
-            ${orderId !== '—' ? `<button type="button" class="copy-btn" onclick="copyToClipboard('${escapeHTML(String(orderId))}', '5SIM Order ID')" title="Copy 5SIM Order ID"><i class="ph ph-copy"></i></button>` : ''}
+          <div class="order-detail-label">Internal Transaction Reference</div>
+          <div class="order-detail-value" style="font-family:monospace; font-size:12px;">
+            ${escapeHTML(String(reference))}
+            ${reference !== '—' ? `<button type="button" class="copy-btn" onclick="copyToClipboard('${escapeHTML(String(reference))}', 'Transaction Reference')" title="Copy Reference"><i class="ph ph-copy"></i></button>` : ''}
           </div>
         </div>
         <div class="order-detail-item">
-          <div class="order-detail-label">Transaction ID</div>
-          <div class="order-detail-value" style="font-family:monospace; font-size:12px;">${escapeHTML(String(txId))}</div>
-        </div>
-        <div class="order-detail-item full-width">
-          <div class="order-detail-label">Order Reference</div>
-          <div class="order-detail-value" style="font-family:monospace; font-size:12px;">${escapeHTML(String(reference))}</div>
-        </div>
-        <div class="order-detail-item">
-          <div class="order-detail-label">Service</div>
-          <div class="order-detail-value" style="text-transform:capitalize;">${escapeHTML(String(service))}</div>
+          <div class="order-detail-label">Five SIM Activation ID</div>
+          <div class="order-detail-value" style="font-family:monospace;">
+            ${escapeHTML(String(orderId))}
+            ${orderId !== '—' ? `<button type="button" class="copy-btn" onclick="copyToClipboard('${escapeHTML(String(orderId))}', '5SIM Activation ID')" title="Copy 5SIM Activation ID"><i class="ph ph-copy"></i></button>` : ''}
+          </div>
         </div>
         <div class="order-detail-item">
           <div class="order-detail-label">Country</div>
           <div class="order-detail-value">${escapeHTML(country)}</div>
         </div>
         <div class="order-detail-item">
-          <div class="order-detail-label">Operator</div>
-          <div class="order-detail-value" style="text-transform:lowercase;">${escapeHTML(operator)}</div>
+          <div class="order-detail-label">Service</div>
+          <div class="order-detail-value" style="text-transform:capitalize;">${escapeHTML(String(service))}</div>
         </div>
         <div class="order-detail-item">
-          <div class="order-detail-label">Phone Number</div>
+          <div class="order-detail-label">Operator</div>
+          <div class="order-detail-value" style="font-family:monospace; text-transform:lowercase;">${escapeHTML(operator)}</div>
+        </div>
+        <div class="order-detail-item">
+          <div class="order-detail-label">Provider</div>
+          <div class="order-detail-value">${escapeHTML(String(provider))}</div>
+        </div>
+        <div class="order-detail-item">
+          <div class="order-detail-label">Allocated Phone Number</div>
           <div class="order-detail-value" style="font-family:monospace;">
             ${escapeHTML(String(phone))}
             ${phone !== '—' ? `<button type="button" class="copy-btn" onclick="copyToClipboard('${escapeHTML(String(phone))}', 'Phone Number')" title="Copy Phone Number"><i class="ph ph-copy"></i></button>` : ''}
           </div>
         </div>
         <div class="order-detail-item">
-          <div class="order-detail-label">Purchase Amount</div>
+          <div class="order-detail-label">Amount</div>
           <div class="order-detail-value" style="color:var(--amber); font-weight:700;">${amountStr}</div>
         </div>
         <div class="order-detail-item">
-          <div class="order-detail-label">Current Status</div>
+          <div class="order-detail-label">Internal Transaction Status</div>
           <div class="order-detail-value">
             <span class="status-badge ${norm.badgeClass}">${escapeHTML(norm.label)}</span>
-            ${o.status ? `<span style="font-size:11px; color:var(--muted); margin-left:6px; font-family:monospace;">(${escapeHTML(String(o.status))})</span>` : ''}
           </div>
         </div>
         <div class="order-detail-item">
-          <div class="order-detail-label">Purchase Date</div>
+          <div class="order-detail-label">Original Provider Status</div>
+          <div class="order-detail-value" style="font-family:monospace;">${escapeHTML(String(providerStatus))}</div>
+        </div>
+        <div class="order-detail-item">
+          <div class="order-detail-label">HTTP Response Status</div>
+          <div class="order-detail-value" style="font-family:monospace;">${escapeHTML(httpStatus)}</div>
+        </div>
+        <div class="order-detail-item">
+          <div class="order-detail-label">Refund Status</div>
+          <div class="order-detail-value" style="font-family:monospace; font-weight:700;">${escapeHTML(String(refundStatus))}</div>
+        </div>
+        <div class="order-detail-item">
+          <div class="order-detail-label">Transaction Creation Time</div>
           <div class="order-detail-value" style="font-size:12px;">${escapeHTML(purchasedAtStr)}</div>
         </div>
         <div class="order-detail-item">
+          <div class="order-detail-label">Last Update Time</div>
+          <div class="order-detail-value" style="font-size:12px;">${escapeHTML(updatedAtStr)}</div>
+        </div>
+        <div class="order-detail-item full-width">
           <div class="order-detail-label">Expiration Date</div>
           <div class="order-detail-value" style="font-size:12px;">${escapeHTML(expiresAtStr)}</div>
         </div>
@@ -1634,7 +1689,32 @@ function renderOrderDetailsModalContent(orderObj) {
     </div>
   `;
 
-  // 3. Verification Information Section
+  // 3. Sanitized Provider Response Logs & State History Section
+  const sanitizedLogStr = o.providerResponse ? JSON.stringify(o.providerResponse, null, 2) : 'No provider response log recorded for this transaction.';
+  const stateHistoryArr = Array.isArray(o.stateHistory) ? o.stateHistory : [];
+  const stateHistoryHtml = stateHistoryArr.length > 0
+    ? stateHistoryArr.map(sh => `<div style="font-family:monospace; font-size:11px; color:var(--muted); margin-bottom:3px;">[${escapeHTML(fmt(sh.at))}] <strong>${escapeHTML(sh.from || 'INIT')} → ${escapeHTML(sh.to)}</strong> ${sh.reason ? `— ${escapeHTML(sh.reason)}` : ''}</div>`).join('')
+    : '<div style="font-size:11.5px; color:var(--muted);">No state transitions recorded.</div>';
+
+  const providerLogsSectionHtml = `
+    <div class="order-detail-section">
+      <div class="order-detail-section-header">
+        <i class="ph ph-terminal-window"></i> Sanitized Provider Response Logs &amp; State Machine History
+      </div>
+      <div style="margin-bottom:10px;">
+        <div class="order-detail-label" style="margin-bottom:4px;">State Transitions</div>
+        <div style="padding:8px 10px; border-radius:6px; background:var(--surface); border:1px solid var(--border); max-height:110px; overflow-y:auto;">
+          ${stateHistoryHtml}
+        </div>
+      </div>
+      <div>
+        <div class="order-detail-label" style="margin-bottom:4px;">Sanitized Provider Response Payload</div>
+        <pre style="margin:0; padding:10px 12px; border-radius:8px; background:var(--surface); border:1px solid var(--border); color:var(--text); font-family:monospace; font-size:11.5px; max-height:180px; overflow:auto; white-space:pre-wrap; word-break:break-word;">${escapeHTML(sanitizedLogStr)}</pre>
+      </div>
+    </div>
+  `;
+
+  // 4. Verification Information Section
   const smsArray = Array.isArray(o.sms) ? o.sms : [];
   const primarySms = smsArray.length > 0 ? smsArray[0] : null;
   const otpVal = o.otp || (primarySms && (primarySms.code || primarySms.otp)) || null;
@@ -1724,7 +1804,7 @@ function renderOrderDetailsModalContent(orderObj) {
     </div>
   `;
 
-  body.innerHTML = customerSectionHtml + orderSectionHtml + verificationSectionHtml;
+  body.innerHTML = customerSectionHtml + orderSectionHtml + providerLogsSectionHtml + verificationSectionHtml;
 }
 
 async function viewOrderDetail(orderId) {
@@ -1737,7 +1817,16 @@ async function viewOrderDetail(orderId) {
     titleEl.innerHTML = '<i class="ph ph-receipt"></i> Virtual Number Order Details';
   }
 
+  const localMatch = allOrders.find(
+    o => getFiveSimOrderId(o) === cleanOrderId || String(o.transactionId || '') === cleanOrderId || String(o.reference || '') === cleanOrderId
+  );
+
   if (!cleanOrderId || cleanOrderId === '—') {
+    if (localMatch) {
+      renderOrderDetailsModalContent(localMatch);
+      showModal('orderModal');
+      return;
+    }
     currentViewingOrderId = null;
     if (modalCheckBtn) modalCheckBtn.style.display = 'none';
     if (body) {
@@ -1746,13 +1835,12 @@ async function viewOrderDetail(orderId) {
           <div style="padding:18px; text-align:center; color:var(--red);">
             <i class="ph ph-warning-circle" style="font-size:28px; display:block; margin-bottom:8px;"></i>
             <strong>Unable to Load Order Details</strong>
-            <div style="font-size:12.5px; color:var(--muted); margin-top:6px;">This record does not have a valid 5SIM Order ID.</div>
+            <div style="font-size:12.5px; color:var(--muted); margin-top:6px;">This record does not have a valid Order ID or Reference.</div>
           </div>
         </div>
       `;
     }
     showModal('orderModal');
-    adminToast('Order record does not have a valid 5SIM Order ID.', 'error');
     return;
   }
 
@@ -1778,11 +1866,11 @@ async function viewOrderDetail(orderId) {
     const res = await fetchSingleAdminFivesimOrder(cleanOrderId);
     const liveOrder = res?.order || res?.data?.order || res?.data || res;
 
-    if (!liveOrder || typeof liveOrder !== 'object' || (!liveOrder.orderId && !liveOrder.id && !liveOrder.status)) {
+    if (!liveOrder || typeof liveOrder !== 'object' || (!liveOrder.orderId && !liveOrder.id && !liveOrder.status && !liveOrder.reference)) {
       throw new Error('Order details response was empty or invalid.');
     }
 
-    const mergedOrder = updateSingleOrderRowInDOM(cleanOrderId, liveOrder) || mergeOrderData(null, liveOrder, cleanOrderId);
+    const mergedOrder = updateSingleOrderRowInDOM(cleanOrderId, liveOrder) || mergeOrderData(localMatch, liveOrder, cleanOrderId);
     renderOrderDetailsModalContent(mergedOrder);
 
     if (modalCheckBtn) {
@@ -1792,6 +1880,10 @@ async function viewOrderDetail(orderId) {
     console.error('[Admin] viewOrderDetail error:', err);
     if (modalCheckBtn) {
       modalCheckBtn.disabled = false;
+    }
+    if (localMatch) {
+      renderOrderDetailsModalContent(localMatch);
+      return;
     }
     if (body) {
       body.innerHTML = `
@@ -2076,32 +2168,71 @@ function renderTransactionsTable(transactions = allTransactions) {
   if (!tbody) return;
 
   if (!transactions.length) {
-    tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">No platform transactions match the selected filters.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" class="empty-cell">No platform transactions match the selected filters.</td></tr>';
     return;
   }
 
   tbody.innerHTML = transactions.map((t, i) => {
     const txId = t._id || t.id || t.reference || '';
     const ref = t.reference || txId || '—';
-    const isCredit = String(t.type || '').toLowerCase() === 'credit' || String(t.type || '').toUpperCase() === 'DEPOSIT';
+    const actId = t.activationId || t.orderId || '—';
+    const isCredit = String(t.type || '').toLowerCase() === 'credit' || String(t.type || '').toUpperCase() === 'DEPOSIT' || String(t.type || '').toUpperCase() === 'REFUND';
+
+    const uObj = (t.customer && typeof t.customer === 'object') ? t.customer : (t.user && typeof t.user === 'object' ? t.user : allUsers.find(u => String(u.id || u._id) === String(t.userId || t.user)));
+    const custName = uObj ? (uObj.name || [uObj.firstName, uObj.lastName].filter(Boolean).join(' ') || uObj.username || uObj.email || 'Customer') : (t.user || 'Customer');
+    const custId = uObj?.id || uObj?._id || t.userId || '—';
+
+    const country = t.country ? String(t.country).toUpperCase() : '—';
+    const service = t.service || t.product || '—';
+    const operator = t.operator || '—';
+    const provider = t.provider || (t.type === 'purchase' || t.type === 'debit' ? '5sim' : 'wallet');
+    const phone = t.phone || '—';
+    const internalStatus = String(t.internalStatus || t.status || 'UNKNOWN').toUpperCase();
+    const providerStatus = t.providerStatus || '—';
+    const httpStatus = t.httpStatus !== undefined && t.httpStatus !== null ? String(t.httpStatus) : '—';
+    const refundStatus = t.refundStatus || 'NONE';
+    const createdStr = fmt(t.createdAt || t.date);
+    const updatedStr = fmt(t.updatedAt || t.createdAt || t.date);
+    const isUnknown = internalStatus === 'UNKNOWN';
 
     return `
-      <tr>
+      <tr style="${isUnknown ? 'background:rgba(245,158,11,0.06);' : ''}">
         <td style="color:var(--muted);font-size:12px;">${i + 1}</td>
         <td>
-          <span style="font-family:monospace;font-size:12px;">${escapeHTML(ref)}</span>
-          <button class="copy-btn" onclick="copyToClipboard('${escapeHTML(ref)}', 'Reference')" title="Copy"><i class="ph ph-copy"></i></button>
+          <div style="font-weight:700;font-size:12.5px;color:var(--text);">${escapeHTML(String(custName))}</div>
+          <div style="font-family:monospace;font-size:10.5px;color:var(--muted);">ID: ${escapeHTML(String(custId))}</div>
         </td>
         <td>
-          <span class="status-badge ${isCredit ? 'badge-received' : 'badge-banned'}">
-            ${escapeHTML(t.type || 'CREDIT')}
-          </span>
+          <div>
+            <span style="font-family:monospace;font-size:11.5px;font-weight:700;">${escapeHTML(String(ref))}</span>
+            <button class="copy-btn" onclick="copyToClipboard('${escapeHTML(String(ref))}', 'Reference')" title="Copy Reference"><i class="ph ph-copy"></i></button>
+          </div>
+          <div style="font-family:monospace;font-size:10.5px;color:var(--muted);">5SIM ID: ${escapeHTML(String(actId))}</div>
         </td>
-        <td style="color:${isCredit ? 'var(--green)' : 'var(--amber)'};font-weight:700;">₦${parseFloat(t.amount || 0).toLocaleString()}</td>
-        <td>${statusBadge(t.status || 'SUCCESS')}</td>
-        <td style="font-size:12px;color:var(--muted);">${fmt(t.createdAt || t.date)}</td>
+        <td>
+          <div style="font-size:12px;font-weight:700;color:var(--text);">${escapeHTML(country)} · <span style="text-transform:capitalize;">${escapeHTML(String(service))}</span></div>
+          <div style="font-family:monospace;font-size:11px;color:var(--muted);">Op: ${escapeHTML(String(operator))}</div>
+        </td>
+        <td>
+          <div style="font-family:monospace;font-size:12px;font-weight:700;color:var(--text);">${escapeHTML(String(phone))}</div>
+          <div style="font-size:10.5px;color:var(--muted);">Provider: ${escapeHTML(String(provider))}</div>
+        </td>
+        <td style="color:${isCredit ? 'var(--green)' : 'var(--amber)'};font-weight:700;">₦${Math.abs(parseFloat(t.amount || 0)).toLocaleString()}</td>
+        <td>
+          <div>${statusBadge(internalStatus)}</div>
+          <div style="font-family:monospace;font-size:10px;color:var(--muted);margin-top:2px;">Prov: ${escapeHTML(String(providerStatus))} | HTTP: ${escapeHTML(httpStatus)}</div>
+        </td>
+        <td>
+          <span style="font-family:monospace;font-size:11px;font-weight:700;color:${refundStatus === 'REFUNDED' || refundStatus === 'RELEASED' ? 'var(--green)' : (refundStatus === 'PENDING_RECONCILIATION' ? 'var(--amber)' : 'var(--muted)')};">${escapeHTML(String(refundStatus))}</span>
+        </td>
+        <td style="font-size:11px;color:var(--muted);">
+          <div>Created: ${createdStr}</div>
+          <div style="font-size:10px;opacity:0.85;">Updated: ${updatedStr}</div>
+        </td>
         <td style="text-align:right;">
-          <button class="tbl-btn tbl-btn-view" onclick="viewTransactionDetails('${escapeHTML(txId)}')"><i class="ph ph-eye"></i> Details</button>
+          <div style="display:inline-flex;gap:6px;align-items:center;">
+            <button class="tbl-btn tbl-btn-view" onclick="viewTransactionDetails('${escapeHTML(String(txId))}')"><i class="ph ph-eye"></i> Inspect</button>
+          </div>
         </td>
       </tr>
     `;
@@ -2112,7 +2243,7 @@ async function viewTransactionDetails(id) {
   currentViewingTxId = id;
   const body = document.getElementById('txModalBody');
   if (body) {
-    body.innerHTML = '<div style="padding:24px;text-align:center;color:var(--muted);grid-column:1/-1;"><i class="ph ph-spinner spinning"></i> Fetching transaction details...</div>';
+    body.innerHTML = '<div style="padding:24px;text-align:center;color:var(--muted);grid-column:1/-1;"><i class="ph ph-spinner spinning"></i> Fetching transaction &amp; sanitized provider logs...</div>';
   }
   showModal('txModal');
 
@@ -2137,51 +2268,116 @@ async function viewTransactionDetails(id) {
     return;
   }
 
-  const uObj = tx.user && typeof tx.user === 'object' ? tx.user : allUsers.find(u => String(u.id || u._id) === String(tx.user));
-  const uDisplay = uObj ? ([uObj.firstName, uObj.lastName].filter(Boolean).join(' ') || uObj.name || uObj.email || tx.user) : (tx.user || '—');
+  const uObj = (tx.customer && typeof tx.customer === 'object') ? tx.customer : (tx.user && typeof tx.user === 'object' ? tx.user : allUsers.find(u => String(u.id || u._id) === String(tx.userId || tx.user)));
+  const uName = uObj ? (uObj.name || [uObj.firstName, uObj.lastName].filter(Boolean).join(' ') || uObj.username || uObj.email || 'Customer') : (tx.user || '—');
+  const uId = uObj?.id || uObj?._id || tx.userId || '—';
+  const ref = tx.reference || tx._id || tx.id || '—';
+  const actId = tx.activationId || tx.orderId || '—';
+  const country = tx.country ? String(tx.country).toUpperCase() : '—';
+  const service = tx.service || tx.product || '—';
+  const operator = tx.operator || '—';
+  const provider = tx.provider || '5sim';
+  const phone = tx.phone || '—';
+  const internalStatus = String(tx.internalStatus || tx.status || 'UNKNOWN').toUpperCase();
+  const providerStatus = tx.providerStatus || '—';
+  const httpStatus = tx.httpStatus !== undefined && tx.httpStatus !== null ? String(tx.httpStatus) : '—';
+  const refundStatus = tx.refundStatus || 'NONE';
+  const createdStr = fmt(tx.createdAt || tx.date);
+  const updatedStr = fmt(tx.updatedAt || tx.createdAt || tx.date);
+  const sanitizedLog = tx.providerResponse ? JSON.stringify(tx.providerResponse, null, 2) : 'No provider response payload recorded.';
+  const stateHistoryArr = Array.isArray(tx.stateHistory) ? tx.stateHistory : [];
+  const stateHistoryHtml = stateHistoryArr.length > 0
+    ? stateHistoryArr.map(sh => `<div style="font-family:monospace; font-size:11px; color:var(--muted); margin-bottom:3px;">[${escapeHTML(fmt(sh.at))}] <strong>${escapeHTML(sh.from || 'INIT')} → ${escapeHTML(sh.to)}</strong> ${sh.reason ? `— ${escapeHTML(sh.reason)}` : ''}</div>`).join('')
+    : '<div style="font-size:11.5px; color:var(--muted);">No state transitions recorded.</div>';
 
   if (body) {
     body.innerHTML = `
       <div class="modal-field">
-        <div class="modal-field-label">Transaction ID / Ref</div>
-        <div class="modal-field-value" style="font-family:monospace;font-size:12px;">${escapeHTML(String(tx._id || tx.id || tx.reference || '—'))}</div>
+        <div class="modal-field-label">1. Customer Name &amp; ID</div>
+        <div class="modal-field-value">${escapeHTML(String(uName))} <span style="font-family:monospace;font-size:11px;color:var(--muted);">(ID: ${escapeHTML(String(uId))})</span></div>
       </div>
       <div class="modal-field">
-        <div class="modal-field-label">User</div>
-        <div class="modal-field-value">${escapeHTML(uDisplay)}</div>
+        <div class="modal-field-label">2. Country</div>
+        <div class="modal-field-value">${escapeHTML(country)}</div>
       </div>
       <div class="modal-field">
-        <div class="modal-field-label">Type</div>
-        <div class="modal-field-value"><span class="status-badge badge-received">${escapeHTML(tx.type || 'CREDIT')}</span></div>
+        <div class="modal-field-label">3. Service</div>
+        <div class="modal-field-value" style="text-transform:capitalize;">${escapeHTML(String(service))}</div>
       </div>
       <div class="modal-field">
-        <div class="modal-field-label">Amount</div>
-        <div class="modal-field-value" style="color:var(--green);font-weight:700;">₦${parseFloat(tx.amount || 0).toLocaleString()}</div>
+        <div class="modal-field-label">4. Operator</div>
+        <div class="modal-field-value" style="font-family:monospace;">${escapeHTML(String(operator))}</div>
       </div>
       <div class="modal-field">
-        <div class="modal-field-label">Current Status</div>
-        <div class="modal-field-value">${statusBadge(tx.status || 'SUCCESS')}</div>
+        <div class="modal-field-label">5. Amount</div>
+        <div class="modal-field-value" style="color:var(--amber);font-weight:700;">₦${Math.abs(parseFloat(tx.amount || 0)).toLocaleString()}</div>
       </div>
       <div class="modal-field">
-        <div class="modal-field-label">Date &amp; Time</div>
-        <div class="modal-field-value" style="font-size:12px;color:var(--muted);">${fmt(tx.createdAt || tx.date)}</div>
+        <div class="modal-field-label">6. Provider</div>
+        <div class="modal-field-value">${escapeHTML(String(provider))}</div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-field-label">7. Internal Transaction Reference</div>
+        <div class="modal-field-value" style="font-family:monospace;font-size:12px;">${escapeHTML(String(ref))}</div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-field-label">8. Five SIM Activation ID</div>
+        <div class="modal-field-value" style="font-family:monospace;font-size:12px;">${escapeHTML(String(actId))}</div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-field-label">9. Allocated Phone Number</div>
+        <div class="modal-field-value" style="font-family:monospace;font-weight:700;">${escapeHTML(String(phone))}</div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-field-label">10. Internal Transaction Status</div>
+        <div class="modal-field-value">${statusBadge(internalStatus)}</div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-field-label">11. Original Provider Status</div>
+        <div class="modal-field-value" style="font-family:monospace;">${escapeHTML(String(providerStatus))}</div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-field-label">12. HTTP Response Status</div>
+        <div class="modal-field-value" style="font-family:monospace;">${escapeHTML(httpStatus)}</div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-field-label">13. Refund Status</div>
+        <div class="modal-field-value" style="font-family:monospace;font-weight:700;">${escapeHTML(String(refundStatus))}</div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-field-label">14. Transaction Creation Time</div>
+        <div class="modal-field-value" style="font-size:12px;color:var(--muted);">${createdStr}</div>
+      </div>
+      <div class="modal-field">
+        <div class="modal-field-label">15. Last Update Time</div>
+        <div class="modal-field-value" style="font-size:12px;color:var(--muted);">${updatedStr}</div>
       </div>
       <div class="modal-field full-width">
         <div class="modal-field-label">Description / Narration</div>
         <div class="modal-field-value" style="font-size:12px;color:var(--muted);">${escapeHTML(tx.description || tx.narration || tx.reason || '—')}</div>
       </div>
+      <div class="modal-field full-width">
+        <div class="modal-field-label">State Machine Transition History</div>
+        <div style="padding:8px 10px; border-radius:6px; background:var(--surface-2); border:1px solid var(--border); max-height:100px; overflow-y:auto;">
+          ${stateHistoryHtml}
+        </div>
+      </div>
+      <div class="modal-field full-width">
+        <div class="modal-field-label">Sanitized Provider Response Log (API Keys &amp; Tokens Stripped)</div>
+        <pre style="margin:0; padding:10px 12px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border); color:var(--text); font-family:monospace; font-size:11.5px; max-height:170px; overflow:auto; white-space:pre-wrap; word-break:break-word;">${escapeHTML(sanitizedLog)}</pre>
+      </div>
     `;
   }
 
   const sel = document.getElementById('txNewStatusSelect');
-  if (sel && tx.status) {
-    sel.value = String(tx.status).toLowerCase();
+  if (sel && internalStatus) {
+    sel.value = internalStatus;
   }
 }
 
 async function submitTxStatusUpdate() {
   if (!currentViewingTxId) return;
-  const newStatus = document.getElementById('txNewStatusSelect')?.value || 'success';
+  const newStatus = document.getElementById('txNewStatusSelect')?.value || 'SUCCESSFUL';
 
   try {
     if (typeof adminUpdateTransactionStatus === 'function') {
@@ -2191,8 +2387,38 @@ async function submitTxStatusUpdate() {
     logActivity('config', `Updated transaction ${currentViewingTxId} status to ${newStatus}`);
     closeModal('txModal');
     await loadBackendTransactions();
+    await loadAdminOrders(currentOrderPage);
   } catch (err) {
     adminToast(err.message || 'Failed to update transaction status.', 'error');
+  }
+}
+
+async function reconcileCurrentViewingTransaction() {
+  if (!currentViewingTxId) return;
+  try {
+    const res = await adminApiRequest(`/api/admin/transactions/${encodeURIComponent(currentViewingTxId)}/reconcile`, { method: 'POST' });
+    adminToast(res?.message || `Reconciliation complete: ${res?.status || 'updated'}`, 'success');
+    await viewTransactionDetails(currentViewingTxId);
+    await loadBackendTransactions();
+    await loadAdminOrders(currentOrderPage);
+  } catch (err) {
+    adminToast(err.message || 'Failed to reconcile transaction.', 'error');
+  }
+}
+
+async function reconcileAllUnknownOrders() {
+  try {
+    adminToast('Reconciling UNKNOWN / incomplete transactions with Five SIM...', 'info');
+    const res = await adminApiRequest('/api/admin/fivesim/reconcile', {
+      method: 'POST',
+      body: JSON.stringify({ limit: 50 })
+    });
+    const count = res?.reconciledCount ?? 0;
+    adminToast(`Reconciliation finished (${count} transaction(s) checked).`, 'success');
+    await loadAdminOrders(currentOrderPage);
+    await loadBackendTransactions();
+  } catch (err) {
+    adminToast(err.message || 'Reconciliation request failed.', 'error');
   }
 }
 

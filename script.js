@@ -1119,42 +1119,68 @@ async function loadTransactions(page = 1, currency) {
 /* ══════════════════════════════════════════
    DASHBOARD USER INFO
 ══════════════════════════════════════════ */
+const PRODUCTION_REGISTER_BASE_URL = 'https://nuraxq.com/register';
+
+function isPlaceholderReferralCode(code) {
+    if (!code) return true;
+    const upper = String(code).trim().toUpperCase();
+    return !upper || upper === '—' || upper === 'REF-USER' || upper === 'REF-NURAXQ' || upper === 'UNAVAILABLE';
+}
+
 function getReferralCode() {
     const session = typeof getSession === 'function' ? getSession() : null;
     if (session) {
-        if (session.referralCode) return String(session.referralCode).trim();
-        if (session.referral_code) return String(session.referral_code).trim();
-        if (session.refCode) return String(session.refCode).trim();
-        if (session.username) return 'REF-' + String(session.username).toUpperCase().trim();
+        const candidate = session.referralCode || session.referral_code || session.refCode || '';
+        if (candidate && !isPlaceholderReferralCode(candidate)) {
+            return String(candidate).trim();
+        }
     }
     const stored = localStorage.getItem('primes_referral_code');
-    if (stored) return stored;
-    return 'REF-NURAXQ';
+    if (stored && !isPlaceholderReferralCode(stored)) {
+        return String(stored).trim();
+    }
+    return '';
+}
+
+function getReferralLink(explicitCode) {
+    const code = explicitCode !== undefined ? String(explicitCode || '').trim() : getReferralCode();
+    if (!code || isPlaceholderReferralCode(code)) {
+        return '';
+    }
+    return `${PRODUCTION_REGISTER_BASE_URL}?ref=${encodeURIComponent(code)}`;
 }
 
 function copyReferralCode() {
     const code = getReferralCode();
+    const link = getReferralLink(code);
     const btnText = document.getElementById('copyRefBtnText');
     const icon = document.getElementById('copyRefIcon');
+
+    if (!code || !link) {
+        showToast('Authenticated referral code is not yet loaded. Please refresh or sign in again.', 'error');
+        return;
+    }
 
     const handleSuccess = () => {
         if (btnText) btnText.textContent = 'Copied!';
         if (icon) icon.className = 'ph ph-check';
-        showToast('Referral code copied: ' + code, 'success');
+        showToast('Referral link copied: ' + link, 'success');
         setTimeout(() => {
-            if (btnText) btnText.textContent = 'Copy Code';
+            if (btnText) btnText.textContent = 'Copy Link';
             if (icon) icon.className = 'ph ph-copy';
         }, 2200);
     };
 
     if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(code).then(handleSuccess).catch(() => {
-            fallbackClipboardCopy(code, handleSuccess);
+        navigator.clipboard.writeText(link).then(handleSuccess).catch(() => {
+            fallbackClipboardCopy(link, handleSuccess);
         });
     } else {
-        fallbackClipboardCopy(code, handleSuccess);
+        fallbackClipboardCopy(link, handleSuccess);
     }
 }
+window.copyReferralLink = copyReferralCode;
+window.getReferralLink = getReferralLink;
 
 function fallbackClipboardCopy(text, cb, label = 'Copied') {
     try {
@@ -1437,8 +1463,15 @@ function renderUserInfo() {
     // Populate authoritative referral code
     const refCode = getReferralCode();
     const refCodeEl = document.getElementById('displayReferralCode');
+    const copyBtnEl = document.getElementById('btnCopyReferral');
     if (refCodeEl) {
-        refCodeEl.textContent = refCode;
+        refCodeEl.textContent = refCode || '—';
+        if (refCode) {
+            const refLink = getReferralLink(refCode);
+            refCodeEl.title = refLink;
+            refCodeEl.setAttribute('data-referral-link', refLink);
+            if (copyBtnEl) copyBtnEl.setAttribute('data-referral-link', refLink);
+        }
     }
     
     // Load referral balance & virtual numbers stats
@@ -1449,11 +1482,85 @@ function renderUserInfo() {
 
 async function loadReferralBalance() {
     const el = document.getElementById('displayReferralBalance');
+    const refCodeEl = document.getElementById('displayReferralCode');
+    const copyBtnEl = document.getElementById('btnCopyReferral');
     if (!el) return;
     
     try {
-        const session = getSession();
-        const refBal = parseFloat(session?.referralBalance) || 0;
+        let session = typeof getSession === 'function' ? (getSession() || {}) : {};
+        let refBal = parseFloat(session?.referralBalance ?? session?.referral_balance) || 0;
+        let refCode = getReferralCode();
+
+        const token = typeof getAuthToken === 'function' ? getAuthToken() : localStorage.getItem('primes_token');
+        if (token) {
+            try {
+                let refData = null;
+                if (typeof getReferralStats === 'function') {
+                    refData = await getReferralStats();
+                } else if (typeof apiRequest === 'function') {
+                    refData = await apiRequest('/api/referrals', { method: 'GET', suppressAuthRedirect: true, silent: true });
+                }
+
+                if (refData && typeof refData === 'object') {
+                    const backendCode = refData.referralCode || refData.referral_code || refData.data?.referralCode || refData.data?.referral_code;
+                    if (backendCode && !isPlaceholderReferralCode(backendCode)) {
+                        refCode = String(backendCode).trim();
+                        localStorage.setItem('primes_referral_code', refCode);
+                        session.referralCode = refCode;
+                        session.referral_code = refCode;
+                        session.referralLink = getReferralLink(refCode);
+                    }
+                    const backendBal = refData.referralBalance ?? refData.referral_balance ?? refData.data?.referralBalance;
+                    if (backendBal !== undefined && backendBal !== null && !isNaN(parseFloat(backendBal))) {
+                        refBal = parseFloat(backendBal);
+                        session.referralBalance = refBal;
+                    }
+                    if (typeof setSession === 'function') {
+                        setSession(session);
+                    }
+                }
+            } catch (_) {
+                // Fallback to /api/me if /api/referrals was unreachable
+                try {
+                    if (!refCode && typeof apiRequest === 'function') {
+                        const meRes = await apiRequest('/api/me', { method: 'GET', suppressAuthRedirect: true, silent: true });
+                        const meUser = meRes?.user || meRes?.data || meRes;
+                        const meCode = meUser?.referralCode || meUser?.referral_code;
+                        if (meCode && !isPlaceholderReferralCode(meCode)) {
+                            refCode = String(meCode).trim();
+                            localStorage.setItem('primes_referral_code', refCode);
+                            session.referralCode = refCode;
+                            session.referral_code = refCode;
+                            session.referralLink = getReferralLink(refCode);
+                            if (meUser?.referralBalance !== undefined) {
+                                refBal = parseFloat(meUser.referralBalance) || 0;
+                                session.referralBalance = refBal;
+                            }
+                            if (typeof setSession === 'function') {
+                                setSession(session);
+                            }
+                        }
+                    }
+                } catch (_e) {}
+            }
+        }
+
+        if (refCodeEl) {
+            if (refCode && !isPlaceholderReferralCode(refCode)) {
+                const refLink = getReferralLink(refCode);
+                refCodeEl.textContent = refCode;
+                refCodeEl.title = refLink;
+                refCodeEl.setAttribute('data-referral-link', refLink);
+                if (copyBtnEl) {
+                    copyBtnEl.setAttribute('data-referral-link', refLink);
+                    copyBtnEl.title = refLink;
+                }
+            } else {
+                refCodeEl.textContent = 'Unavailable';
+                refCodeEl.removeAttribute('data-referral-link');
+            }
+        }
+
         const curr   = getCurrency();
         const isUSD  = curr === 'USD';
         const rate   = typeof getExchangeRate === 'function' ? getExchangeRate() : 1500;

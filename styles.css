@@ -495,24 +495,62 @@ header .header__logo .header__logo-img {
 
 @media (max-width: 768px) {
     .dash-header .logo {
-        width: 100% !important;
-        max-width: 190px !important;
-        min-width: 130px !important;
+        width: 168px !important;
+        max-width: 168px !important;
+        min-width: 145px !important;
+        height: 44px !important;
+        max-height: 44px !important;
+        overflow: hidden !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+    }
+    .dash-header .logo img,
+    .dash-header .logo .nuraxq-logo,
+    .dash-header .logo .nura-sq-logo,
+    .dash-header .logo .nuraxq-theme-logo {
+        height: 156px !important;
+        max-height: none !important;
+        width: auto !important;
+        max-width: none !important;
+        object-fit: contain !important;
+        flex-shrink: 0 !important;
+    }
+    .sidebar-brand-link {
+        width: 185px !important;
+        max-width: 195px !important;
+        min-width: 150px !important;
+        height: 46px !important;
+        max-height: 46px !important;
+        overflow: hidden !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+    }
+    .sidebar-brand-link .sidebar-logo,
+    .sidebar-brand .sidebar-logo,
+    .sidebar-logo {
+        height: 168px !important;
+        max-height: none !important;
+        width: auto !important;
+        max-width: none !important;
+        object-fit: contain !important;
+        flex-shrink: 0 !important;
     }
     header .header__logo {
-        height: 40px;
-        width: 175px !important;
-        max-width: 180px !important;
-        min-width: 130px !important;
+        height: 44px;
+        width: 168px !important;
+        max-width: 168px !important;
+        min-width: 145px !important;
     }
     header .header__logo .header__logo-link {
-        height: 40px;
+        height: 44px;
         width: 100% !important;
         overflow: hidden;
         justify-content: center;
     }
     header .header__logo .header__logo-img {
-        height: 150px !important;
+        height: 156px !important;
         width: auto !important;
         max-width: none !important;
     }
@@ -526,22 +564,34 @@ header .header__logo .header__logo-img {
 
 @media (max-width: 480px) {
     .dash-header .logo {
-        max-width: 170px !important;
+        width: 138px !important;
+        max-width: 138px !important;
         min-width: 120px !important;
+        height: 40px !important;
+        max-height: 40px !important;
+    }
+    .dash-header .logo img,
+    .dash-header .logo .nuraxq-logo,
+    .dash-header .logo .nura-sq-logo,
+    .dash-header .logo .nuraxq-theme-logo {
+        height: 130px !important;
+        max-height: none !important;
+        width: auto !important;
+        max-width: none !important;
     }
     header .header__logo {
-        height: 36px;
-        width: 160px !important;
-        max-width: 165px !important;
+        height: 42px;
+        width: 154px !important;
+        max-width: 154px !important;
     }
     header .header__logo .header__logo-link {
-        height: 36px;
+        height: 42px;
         width: 100% !important;
         overflow: hidden;
         justify-content: center;
     }
     header .header__logo .header__logo-img {
-        height: 136px !important;
+        height: 144px !important;
         width: auto !important;
         max-width: none !important;
     }
@@ -553,22 +603,34 @@ header .header__logo .header__logo-img {
 
 @media (max-width: 375px) {
     .dash-header .logo {
-        max-width: 150px !important;
+        width: 124px !important;
+        max-width: 124px !important;
         min-width: 110px !important;
+        height: 36px !important;
+        max-height: 36px !important;
+    }
+    .dash-header .logo img,
+    .dash-header .logo .nuraxq-logo,
+    .dash-header .logo .nura-sq-logo,
+    .dash-header .logo .nuraxq-theme-logo {
+        height: 116px !important;
+        max-height: none !important;
+        width: auto !important;
+        max-width: none !important;
     }
     header .header__logo {
-        height: 32px;
-        width: 140px !important;
-        max-width: 145px !important;
+        height: 38px;
+        width: 138px !important;
+        max-width: 138px !important;
     }
     header .header__logo .header__logo-link {
-        height: 32px;
+        height: 38px;
         width: 100% !important;
         overflow: hidden;
         justify-content: center;
     }
     header .header__logo .header__logo-img {
-        height: 122px !important;
+        height: 130px !important;
         width: auto !important;
         max-width: none !important;
     }

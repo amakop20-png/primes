@@ -556,7 +556,7 @@ async function getPrices(country, product = null) {
     });
 }
 
-async function buyActivation(country, product, operator = null, currency = null) {
+async function buyActivation(country, product, operator = null, currency = null, extraOptions = {}) {
     if (!country || !product) {
         throw new Error('Both country and product are required to purchase a number.');
     }
@@ -572,15 +572,30 @@ async function buyActivation(country, product, operator = null, currency = null)
             currency = opUpper;
             operator = null;
         } else {
-            payload.operator = String(operator).trim();
+            payload.operator = String(operator).trim().toLowerCase();
         }
     }
     if (currency) {
         payload.currency = String(currency).toUpperCase().trim();
     }
+    if (extraOptions && typeof extraOptions === 'object') {
+        if (extraOptions.expectedPrice !== undefined && extraOptions.expectedPrice !== null) {
+            payload.expectedPrice = parseFloat(extraOptions.expectedPrice);
+        }
+        if (extraOptions.idempotencyKey) {
+            payload.idempotencyKey = String(extraOptions.idempotencyKey);
+        }
+    }
     return await apiRequest('/api/buy/activation', {
         method: 'POST',
         body: JSON.stringify(payload)
+    });
+}
+
+async function reconcileTransaction(reference) {
+    if (!reference) throw new Error('Transaction reference is required.');
+    return await apiRequest(`/api/transactions/${encodeURIComponent(String(reference).trim())}/reconcile`, {
+        method: 'POST'
     });
 }
 
@@ -910,6 +925,7 @@ window.getCountries = getCountries;
 window.getProducts = getProducts;
 window.getPrices = getPrices;
 window.buyActivation = buyActivation;
+window.reconcileTransaction = reconcileTransaction;
 window.getOrder = getOrder;
 window.getUserOrders = getUserOrders;
 window.finishOrder = finishOrder;
@@ -921,6 +937,8 @@ window.signupUser = signupUser;
 window.signup = signupUser;
 window.forgotPassword = forgotPassword;
 window.resetPassword = resetPassword;
+window.getReferralStats = getReferralStats;
+window.validateReferralCode = validateReferralCode;
 window.getNotifications = getNotifications;
 window.createNotification = createNotification;
 window.markAllNotificationsRead = markAllNotificationsRead;
@@ -964,7 +982,9 @@ window.NuraAPI = {
     signup: signupUser,
     signupUser,
     forgotPassword,
-    resetPassword
+    resetPassword,
+    getReferralStats,
+    validateReferralCode
 };
 
 }

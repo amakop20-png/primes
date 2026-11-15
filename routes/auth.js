@@ -19,8 +19,8 @@ const jwt = require('jsonwebtoken');
 const { JWT_SECRET, authenticate } = require('../middleware/adminAuth');
 const db = require('../db');
 
-// POST /api/auth/signup or /api/signup
-router.post('/signup', async (req, res) => {
+// POST /api/auth/signup, /api/auth/register, /api/signup, or /api/register
+router.post(['/signup', '/register'], async (req, res) => {
   const { username, email, password, firstName, lastName, phoneNumber, phone, referral_code, referralCode, ref } = req.body;
   const userPhone = phoneNumber || phone;
   const inputRefCode = String(referral_code || referralCode || ref || '').trim();
@@ -113,28 +113,37 @@ router.post('/signup', async (req, res) => {
     }
 
     // Record the referral relationship if a referrer was found
+    // Preserve the existing signup-triggered ₦100 reward model; never trust frontend-supplied reward amounts
     if (referredBy && newUser) {
-      const signupReward = parseFloat(process.env.REFERRAL_SIGNUP_REWARD || 0);
-      await db.recordReferral({
+      const DEFAULT_SIGNUP_REWARD = 100;
+      const rawEnvReward = process.env.REFERRAL_SIGNUP_REWARD;
+      const parsedEnvReward = rawEnvReward !== undefined && rawEnvReward !== '' ? parseFloat(rawEnvReward) : NaN;
+      const signupReward = (!isNaN(parsedEnvReward) && parsedEnvReward >= 0) ? parsedEnvReward : DEFAULT_SIGNUP_REWARD;
+
+      const recordedReferral = await db.recordReferral({
         referrerId: referredBy,
         referredUserId: newUser.id,
-        referralCode: inputRefCode,
+        referralCode: referrer.referral_code || referrer.referralCode || inputRefCode,
         rewardAmount: signupReward,
         status: 'completed'
       });
 
-      // Notify the referrer of the new referee
-      await db.createNotification({
-        userId: String(referrer.id || referrer._id),
-        userEmail: referrer.email,
-        title: 'New Referral Joined! 🎁',
-        message: `${username} just registered with your referral code (${inputRefCode}). You will earn a 10% instant bonus when they recharge!`,
-        type: 'referral'
-      });
+      // Notify the referrer only when the referral record is newly created
+      if (recordedReferral && !recordedReferral.duplicate) {
+        await db.createNotification({
+          userId: String(referrer.id || referrer._id),
+          userEmail: referrer.email,
+          title: 'New Referral Reward! 🎁',
+          message: `${username} registered using your referral code (${referrer.referral_code || inputRefCode}). ₦${signupReward.toLocaleString('en-NG')} has been credited to your Referral Wallet!`,
+          type: 'referral'
+        });
+      }
     }
 
     const token = jwt.sign({ id: newUser.id, email: newUser.email, role: 'user' }, JWT_SECRET, { expiresIn: '7d' });
 
+    const finalRefCode = newUser.referral_code || newUserRefCode;
+    const publicBaseUrl = String(process.env.PUBLIC_SITE_URL || 'https://nuraxq.com').replace(/\/+$/, '');
     const safeUser = {
       _id: String(newUser.id),
       id: String(newUser.id),
@@ -145,8 +154,9 @@ router.post('/signup', async (req, res) => {
       phoneNumber: newUser.phone || userPhone,
       role: newUser.role || 'user',
       balance: parseFloat(newUser.balance || 0),
-      referralCode: newUser.referral_code || newUserRefCode,
-      referral_code: newUser.referral_code || newUserRefCode,
+      referralCode: finalRefCode,
+      referral_code: finalRefCode,
+      referralLink: finalRefCode ? `${publicBaseUrl}/register?ref=${encodeURIComponent(finalRefCode)}` : null,
       referralBalance: parseFloat(newUser.referral_balance || 0),
       createdAt: newUser.created_at
     };
@@ -201,6 +211,7 @@ router.post('/login', async (req, res) => {
 
     // Ensure persistent referral code exists for older accounts
     const refCode = await db.ensureUserReferralCode(user.id || user._id, user.username);
+    const publicBaseUrl = String(process.env.PUBLIC_SITE_URL || 'https://nuraxq.com').replace(/\/+$/, '');
 
     const safeUser = {
       _id: userId,
@@ -214,6 +225,7 @@ router.post('/login', async (req, res) => {
       balance: parseFloat(user.balance || 0),
       referralCode: refCode,
       referral_code: refCode,
+      referralLink: refCode ? `${publicBaseUrl}/register?ref=${encodeURIComponent(refCode)}` : null,
       referralBalance: parseFloat(user.referral_balance || user.referralBalance || 0),
       createdAt: user.createdAt || user.created_at
     };
@@ -241,6 +253,7 @@ router.get('/me', authenticate, async (req, res) => {
     }
 
     const refCode = await db.ensureUserReferralCode(userId, user.username);
+    const publicBaseUrl = String(process.env.PUBLIC_SITE_URL || 'https://nuraxq.com').replace(/\/+$/, '');
     const safeUser = {
       _id: String(user.id || user._id),
       id: String(user.id || user._id),
@@ -253,6 +266,7 @@ router.get('/me', authenticate, async (req, res) => {
       balance: parseFloat(user.balance || 0),
       referralCode: refCode,
       referral_code: refCode,
+      referralLink: refCode ? `${publicBaseUrl}/register?ref=${encodeURIComponent(refCode)}` : null,
       referralBalance: parseFloat(user.referral_balance || 0),
       createdAt: user.created_at
     };

@@ -141,22 +141,62 @@ body {
 
 @media (max-width: 768px) {
   .tn-header .logo {
-    width: 160px !important;
-    max-width: 160px !important;
+    width: 168px !important;
+    max-width: 168px !important;
+    min-width: 145px !important;
+    height: 44px !important;
+    max-height: 44px !important;
+    overflow: hidden !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  .tn-header .logo img,
+  .tn-header .logo .nuraxq-logo,
+  .tn-header .logo .nura-sq-logo,
+  .tn-header .logo .nuraxq-theme-logo {
+    width: auto !important;
+    max-width: none !important;
+    height: 156px !important;
+    max-height: none !important;
+    margin: 0 !important;
+    object-fit: contain !important;
+    flex-shrink: 0 !important;
   }
 }
 
 @media (max-width: 480px) {
   .tn-header .logo {
-    width: 140px !important;
-    max-width: 140px !important;
+    width: 148px !important;
+    max-width: 148px !important;
+    min-width: 125px !important;
+    height: 42px !important;
+    max-height: 42px !important;
+  }
+
+  .tn-header .logo img,
+  .tn-header .logo .nuraxq-logo,
+  .tn-header .logo .nura-sq-logo,
+  .tn-header .logo .nuraxq-theme-logo {
+    height: 140px !important;
   }
 }
 
 @media (max-width: 375px) {
   .tn-header .logo {
-    width: 120px !important;
-    max-width: 120px !important;
+    width: 124px !important;
+    max-width: 124px !important;
+    min-width: 110px !important;
+    height: 36px !important;
+    max-height: 36px !important;
+  }
+
+  .tn-header .logo img,
+  .tn-header .logo .nuraxq-logo,
+  .tn-header .logo .nura-sq-logo,
+  .tn-header .logo .nuraxq-theme-logo {
+    height: 116px !important;
   }
 }
 
@@ -1130,5 +1170,89 @@ body:not(.dark-theme) .tn-otp-box {
   .tn-otp-box {
     font-size: 13px;
     padding: 3px 7px;
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   10. MY NUMBERS MOBILE SIDEBAR REPAIR (SCOPED TO MY NUMBERS ONLY)
+   ══════════════════════════════════════════════════════════════════ */
+@media (max-width: 768px) {
+  body.my-numbers-page {
+    overflow-x: hidden !important;
+  }
+
+  body.my-numbers-page #aside {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    bottom: 0 !important;
+    width: 280px !important;
+    min-width: 260px !important;
+    max-width: 84vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    background: var(--tn-surface, #131B2E) !important;
+    border-right: 1px solid var(--tn-border) !important;
+    transform: translateX(-100%) !important;
+    transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1) !important;
+    z-index: 1050 !important;
+    filter: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+    box-shadow: none !important;
+  }
+
+  body.my-numbers-page #aside * {
+    filter: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  body.my-numbers-page #aside.open,
+  body.my-numbers-page #aside.active {
+    transform: translateX(0) !important;
+    box-shadow: 8px 0 32px rgba(0, 0, 0, 0.45) !important;
+  }
+
+  body.my-numbers-page #sidebarBackdrop {
+    display: block !important;
+    position: fixed !important;
+    inset: 0 !important;
+    background: rgba(15, 23, 42, 0.65) !important;
+    backdrop-filter: blur(4px) !important;
+    -webkit-backdrop-filter: blur(4px) !important;
+    z-index: 1040 !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    transition: opacity 0.25s ease !important;
+  }
+
+  body.my-numbers-page #sidebarBackdrop.active {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+  }
+
+  body.my-numbers-page #aside .sidebar-brand-link {
+    width: 185px !important;
+    max-width: 195px !important;
+    min-width: 150px !important;
+    height: 46px !important;
+    max-height: 46px !important;
+    overflow: hidden !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  body.my-numbers-page #aside .sidebar-logo {
+    width: auto !important;
+    max-width: none !important;
+    height: 168px !important;
+    max-height: none !important;
+    object-fit: contain !important;
+    flex-shrink: 0 !important;
   }
 }

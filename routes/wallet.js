@@ -227,119 +227,574 @@ router.post('/create-virtual-account', authenticate, async (req, res) => {
 });
 
 /* ======================================================================
-   5. VIRTUAL NUMBER PURCHASE & BALANCED DEBIT
+   5. VIRTUAL NUMBER PURCHASE & BALANCED DEBIT (PHASES 3, 4, 5, 8, 9)
    POST /api/buy/activation
    GET  /api/order/:id
    POST /api/order/:id/finish
    POST /api/order/:id/cancel
    POST /api/order/:id/ban
+   GET  /api/prices
+   GET  /api/products/:country
+   POST /api/transactions/:reference/reconcile
 ====================================================================== */
+
+// Authoritative Operator & Service Pricing Endpoint (Phase 8)
+router.get('/prices', async (req, res) => {
+  const country = String(req.query.country || 'usa').toLowerCase().trim();
+  const product = req.query.product ? String(req.query.product).toLowerCase().trim() : null;
+
+  try {
+    if (product) {
+      const pricing = await db.getAuthoritativeOperatorPricing(country, product, fivesim);
+      const formattedOps = {};
+      for (const [opKey, opVal] of Object.entries(pricing.operators || {})) {
+        formattedOps[opKey] = {
+          cost: opVal.costNGN,
+          costNGN: opVal.costNGN,
+          providerCost: opVal.providerCost,
+          count: opVal.count,
+          rate: opVal.rate,
+          currency: 'NGN',
+        };
+      }
+      return res.status(200).json({
+        [country]: {
+          [product]: formattedOps,
+        },
+        meta: {
+          country,
+          product,
+          minPriceNGN: pricing.minPriceNGN,
+          maxPriceNGN: pricing.maxPriceNGN,
+          hasMultiplePrices: pricing.hasMultiplePrices,
+          currency: 'NGN',
+        },
+      });
+    }
+
+    // Full country price matrix
+    if (!fivesim || typeof fivesim.getPrices !== 'function') {
+      return res.status(503).json({ success: false, error: 'Pricing service unavailable.' });
+    }
+    const raw = await fivesim.getPrices(country, null);
+    const countryData = raw?.[country] || raw || {};
+    const convertedCountry = {};
+
+    for (const [svcName, opsObj] of Object.entries(countryData)) {
+      if (!opsObj || typeof opsObj !== 'object') continue;
+      convertedCountry[svcName] = {};
+      for (const [opName, opInfo] of Object.entries(opsObj)) {
+        if (!opInfo || typeof opInfo !== 'object') continue;
+        const rawCost = parseFloat(opInfo.cost ?? opInfo.price ?? 0);
+        const ngn = fivesim.convertProviderCostToNGN(rawCost);
+        convertedCountry[svcName][opName] = {
+          ...opInfo,
+          providerCost: rawCost,
+          cost: ngn,
+          costNGN: ngn,
+          currency: 'NGN',
+        };
+      }
+    }
+
+    return res.status(200).json({ [country]: convertedCountry });
+  } catch (err) {
+    console.error('[Prices] Error fetching operator prices:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to retrieve authoritative pricing.' });
+  }
+});
+
+// Authoritative Country Products Endpoint with Min/Max Operator Price Range (Phase 8)
+router.get('/products/:country', async (req, res) => {
+  const country = String(req.params.country || 'usa').toLowerCase().trim();
+  const operator = String(req.query.operator || 'any').toLowerCase().trim();
+
+  try {
+    if (!fivesim || typeof fivesim.getProducts !== 'function') {
+      return res.status(503).json({ success: false, error: 'Product catalog service unavailable.' });
+    }
+    const rawProducts = await fivesim.getProducts(country, operator);
+    const enriched = {};
+
+    for (const [svcKey, info] of Object.entries(rawProducts || {})) {
+      if (!info || typeof info !== 'object') continue;
+      const rawPrice = parseFloat(info.Price ?? info.cost ?? info.price ?? 0);
+      const ngnCost = info.cost && info.cost >= 500
+        ? Math.round(parseFloat(info.cost))
+        : fivesim.convertProviderCostToNGN(rawPrice);
+      enriched[svcKey] = {
+        ...info,
+        Price: rawPrice,
+        cost: ngnCost,
+        costNGN: ngnCost,
+        minCostNGN: ngnCost,
+        currency: 'NGN',
+      };
+    }
+
+    return res.status(200).json(enriched);
+  } catch (err) {
+    console.error('[Products] Error fetching products:', err.message);
+    return res.status(500).json({ success: false, error: 'Failed to retrieve products.' });
+  }
+});
+
+/**
+ * 14-Step Verified Virtual Number Purchase Workflow (Phases 3, 4, 5, 8)
+ */
 router.post('/buy/activation', authenticate, async (req, res) => {
   const userId = req.user.id || req.user._id;
-  const { country, product, operator } = req.body;
+  const userEmail = req.user.email || null;
+  const {
+    country,
+    product,
+    service,
+    operator,
+    expectedPrice,
+    idempotencyKey,
+  } = req.body || {};
 
-  if (!country || !product) {
+  const targetCountry = String(country || '').toLowerCase().trim();
+  const targetProduct = String(product || service || '').toLowerCase().trim();
+  const requestedOperator = String(operator || 'any').toLowerCase().trim();
+  const clientIdemKey = idempotencyKey || req.headers['x-idempotency-key'] || null;
+
+  // STEP 1: Validate customer's purchase request
+  if (!targetCountry || !targetProduct) {
     return res.status(400).json({
       success: false,
-      error: 'Country and product are required.'
+      status: db.TX_STATES.FAILED,
+      errorCode: 'MISSING_PARAMETERS',
+      error: 'Country and service (product) are required.',
     });
   }
 
+  if (!fivesim) {
+    return res.status(503).json({
+      success: false,
+      status: db.TX_STATES.FAILED,
+      errorCode: 'PROVIDER_UNAVAILABLE',
+      error: 'SMS service provider integration is unavailable.',
+    });
+  }
+
+  // Check if an identical idempotency key was already processed for this user
+  if (clientIdemKey) {
+    const existingByIdem = (db.inMemory.transactions || []).find(
+      t => String(t.user_id) === String(userId) && t.idempotency_key === String(clientIdemKey)
+    );
+    if (existingByIdem) {
+      const wallet = await db.getUserWallet(userId);
+      const existingOrder = (db.inMemory.orders || []).find(
+        o => o.reference === existingByIdem.reference || String(o.order_id) === String(existingByIdem.activation_id)
+      );
+      return res.status(200).json({
+        success: existingByIdem.status === db.TX_STATES.SUCCESSFUL,
+        duplicateRequest: true,
+        status: existingByIdem.status,
+        reference: existingByIdem.reference,
+        id: existingByIdem.activation_id || existingOrder?.order_id || null,
+        phone: existingByIdem.phone || existingOrder?.phone || null,
+        number: existingByIdem.phone || existingOrder?.phone || null,
+        operator: existingByIdem.operator || requestedOperator,
+        price: Math.abs(parseFloat(existingByIdem.amount || 0)),
+        newBalance: wallet ? wallet.balance : 0,
+        balance: wallet ? wallet.balance : 0,
+        order: existingOrder || null,
+      });
+    }
+  }
+
+  // Acquire per-user + service + operator in-flight lock to prevent accidental double clicks / race conditions
+  const lockKey = `${userId}:${targetCountry}:${targetProduct}:${requestedOperator}`;
+  if (!db.acquirePurchaseLock(lockKey, 15000)) {
+    return res.status(429).json({
+      success: false,
+      status: db.TX_STATES.PROCESSING,
+      errorCode: 'DUPLICATE_IN_FLIGHT_REQUEST',
+      error: 'A purchase for this service and operator is already being processed. Please wait.',
+    });
+  }
+
+  let reservation = null;
+
   try {
-    const wallet = await db.getUserWallet(userId);
-    if (!wallet) {
-      return res.status(404).json({ success: false, error: 'User wallet not found.' });
-    }
-    if (wallet.isSuspended) {
-      return res.status(403).json({ success: false, error: 'Your account wallet is suspended.' });
-    }
+    // STEP 2 & STEP 3: Validate country, service, and operator & retrieve authoritative server-side price
+    const priceResolution = await db.resolveAuthoritativePurchasePrice(
+      targetCountry,
+      targetProduct,
+      requestedOperator,
+      fivesim
+    );
 
-    // If fivesim is available, forward purchase to upstream
-    if (!fivesim) {
-      return res.status(503).json({ success: false, error: 'SMS service provider integration unavailable.' });
-    }
-
-    let upstreamOrder = null;
-    try {
-      upstreamOrder = await fivesim.buyActivationNumber(country, product, operator || 'any');
-    } catch (upErr) {
-      const errMsg = upErr.response?.data?.details || upErr.response?.data?.error || upErr.message || 'Upstream provider error';
+    if (!priceResolution.valid) {
       return res.status(400).json({
         success: false,
-        error: `Provider error: ${errMsg}`
+        status: db.TX_STATES.FAILED,
+        errorCode: priceResolution.errorCode || 'VALIDATION_FAILED',
+        error: priceResolution.error,
+        authoritativePrice: priceResolution.priceNGN || null,
       });
     }
 
-    if (!upstreamOrder || !upstreamOrder.id) {
+    const authoritativeOperator = priceResolution.operator || requestedOperator;
+    const authoritativePriceNGN = parseFloat(priceResolution.priceNGN);
+
+    if (isNaN(authoritativePriceNGN) || authoritativePriceNGN <= 0) {
       return res.status(400).json({
         success: false,
-        error: 'Upstream provider did not return a valid order ID.'
+        status: db.TX_STATES.FAILED,
+        errorCode: 'INVALID_AUTHORITATIVE_PRICE',
+        error: 'Unable to determine a valid server-side price for the selected operator.',
       });
     }
 
-    // Upstream price in provider currency or configured price
-    const orderCost = parseFloat(upstreamOrder.price || upstreamOrder.cost || 0);
-
-    // Atomically debit user balance in database
-    let debitResult = null;
-    if (orderCost > 0) {
-      try {
-        debitResult = await db.debitUserWallet(
-          userId,
-          orderCost,
-          `BUY-${upstreamOrder.id}`,
-          `Virtual number for ${product.toUpperCase()} (${country.toUpperCase()})`,
-          'purchase'
-        );
-      } catch (debitErr) {
-        // If debit fails due to insufficient balance, cancel upstream immediately
-        try { await fivesim.cancelOrder(upstreamOrder.id); } catch (_) {}
-        return res.status(400).json({
+    // Phase 8 Guard: If the client displayed/submitted an expectedPrice that differs from the
+    // authoritative operator price (e.g. UI card showed ₦2,200 for virtual8 while requesting virtual63 at ₦3,600),
+    // reject before any debit so the customer sees and confirms the exact authoritative price!
+    if (expectedPrice !== undefined && expectedPrice !== null && expectedPrice !== '') {
+      const clientExpected = parseFloat(expectedPrice);
+      if (!isNaN(clientExpected) && Math.round(clientExpected) !== Math.round(authoritativePriceNGN)) {
+        return res.status(409).json({
           success: false,
-          error: debitErr.message
+          status: db.TX_STATES.FAILED,
+          errorCode: 'PRICE_MISMATCH',
+          error: `Price mismatch for operator ${authoritativeOperator.toUpperCase()}: displayed ₦${clientExpected.toLocaleString()} vs authoritative price ₦${authoritativePriceNGN.toLocaleString()}. Please confirm the updated operator price.`,
+          expectedPrice: clientExpected,
+          authoritativePrice: authoritativePriceNGN,
+          operator: authoritativeOperator,
+          country: targetCountry,
+          product: targetProduct,
         });
       }
     }
 
-    const currentBal = debitResult ? debitResult.balance : wallet.balance;
-
-    // Permanently record order in database for admin auditing & statistics
-    try {
-      await db.saveOrder({
-        orderId: String(upstreamOrder.id),
-        userId: userId,
-        userEmail: req.user.email || null,
-        phone: upstreamOrder.phone,
-        country: country,
-        service: product,
-        operator: operator || upstreamOrder.operator || 'any',
-        amount: orderCost,
-        status: String(upstreamOrder.status || 'RECEIVED').toUpperCase(),
-        smsCode: upstreamOrder.sms?.[0]?.code || upstreamOrder.code || null,
-        provider: '5sim',
-        providerData: upstreamOrder
+    // STEP 4: Check available wallet funds
+    const wallet = await db.getUserWallet(userId);
+    if (!wallet) {
+      return res.status(404).json({
+        success: false,
+        status: db.TX_STATES.FAILED,
+        errorCode: 'WALLET_NOT_FOUND',
+        error: 'User wallet not found.',
       });
-    } catch (saveErr) {
-      console.warn('[Buy Activation] Non-fatal order save notice:', saveErr.message);
+    }
+    if (wallet.isSuspended) {
+      return res.status(403).json({
+        success: false,
+        status: db.TX_STATES.FAILED,
+        errorCode: 'WALLET_SUSPENDED',
+        error: 'Your account wallet is suspended.',
+      });
+    }
+    if (wallet.balance < authoritativePriceNGN) {
+      return res.status(400).json({
+        success: false,
+        status: db.TX_STATES.FAILED,
+        errorCode: 'INSUFFICIENT_FUNDS',
+        error: `Insufficient wallet balance. Required: ₦${authoritativePriceNGN.toLocaleString()}, Available: ₦${wallet.balance.toLocaleString()}`,
+        requiredAmount: authoritativePriceNGN,
+        availableBalance: wallet.balance,
+      });
     }
 
-    return res.status(200).json({
-      success: true,
-      order: upstreamOrder,
-      id: upstreamOrder.id,
-      phone: upstreamOrder.phone,
-      number: upstreamOrder.phone,
-      price: orderCost,
-      newBalance: currentBal,
-      balance: currentBal
+    // STEP 5 & STEP 6: Create a unique internal transaction reference & reserve required wallet funds
+    const txReference = `TX-5SIM-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+    reservation = await db.reserveWalletFundsForPurchase({
+      userId,
+      userEmail,
+      amountNGN: authoritativePriceNGN,
+      reference: txReference,
+      country: targetCountry,
+      service: targetProduct,
+      operator: authoritativeOperator,
+      idempotencyKey: clientIdemKey,
     });
 
+    // STEP 7: Submit the purchase to Five SIM
+    const providerResult = await fivesim.buyActivationNumberDetailed(
+      targetCountry,
+      targetProduct,
+      authoritativeOperator
+    );
+
+    // STEP 8: Validate the actual provider response
+    let evaluation = db.evaluateProviderAllocation(
+      providerResult.data || providerResult.rawText,
+      providerResult.httpStatus,
+      {
+        isTimeout: providerResult.isTimeout,
+        isPlainTextError: providerResult.isPlainTextError,
+        errorMessage: providerResult.errorMessage,
+      }
+    );
+
+    let finalOrderPayload = providerResult.data;
+
+    // STEP 9 & STEP 10: Capture provider activation ID & retrieve/validate allocated phone number.
+    // If activation ID was returned without a phone number (or delayed allocation), poll checkOrder up to 2 times.
+    if (
+      evaluation.needsPolling &&
+      finalOrderPayload &&
+      db.isValidActivationId(finalOrderPayload.id) &&
+      typeof fivesim.checkOrder === 'function'
+    ) {
+      const pollActivationId = String(finalOrderPayload.id);
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        await new Promise(r => setTimeout(r, 400));
+        try {
+          const polled = await fivesim.checkOrder(pollActivationId);
+          if (polled && typeof polled === 'object') {
+            finalOrderPayload = {
+              ...finalOrderPayload,
+              ...polled,
+              id: polled.id || finalOrderPayload.id,
+              phone: polled.phone || finalOrderPayload.phone,
+              status: polled.status || finalOrderPayload.status,
+            };
+            evaluation = db.evaluateProviderAllocation(finalOrderPayload, 200);
+            if (evaluation.isConfirmedAllocation || evaluation.isConfirmedFailure) {
+              break;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    const sanitizedResponse = fivesim.sanitizeProviderResponse(
+      finalOrderPayload || providerResult.rawText || providerResult.sanitizedResponse,
+      {
+        httpStatus: providerResult.httpStatus,
+        providerStatus: evaluation.providerStatus,
+      }
+    );
+
+    // CASE 1: Confirmed Failure (e.g. "no free phones", "bad operator", 4xx error, CANCELED/BANNED/EXPIRED)
+    // Release reservation / auto-refund immediately and return clear failure state.
+    if (evaluation.isConfirmedFailure) {
+      const refundOutcome = await db.releaseOrRefundTransaction({
+        reference: reservation.reference,
+        orderId: finalOrderPayload?.id || null,
+        userId,
+        targetStatus: evaluation.internalStatus === db.TX_STATES.EXPIRED ? db.TX_STATES.EXPIRED : db.TX_STATES.FAILED,
+        providerStatus: evaluation.providerStatus,
+        httpStatus: providerResult.httpStatus,
+        sanitizedProviderResponse: sanitizedResponse,
+        reason: evaluation.reason || 'Provider failed to allocate number — wallet reservation released',
+      });
+
+      return res.status(400).json({
+        success: false,
+        status: refundOutcome.transaction?.status || db.TX_STATES.FAILED,
+        providerStatus: evaluation.providerStatus,
+        httpStatus: providerResult.httpStatus,
+        refundStatus: refundOutcome.refundStatus || db.REFUND_STATES.RELEASED,
+        refunded: true,
+        reference: reservation.reference,
+        error: evaluation.reason || 'Number allocation failed.',
+        newBalance: refundOutcome.balance,
+        balance: refundOutcome.balance,
+      });
+    }
+
+    // CASE 2: Ambiguous / Timeout / Incomplete Response (e.g. network timeout, HTTP 200 without ID or without phone after polling, or unrecognized status)
+    // Retain wallet reservation, record UNKNOWN state, and NEVER report a false success to the customer.
+    if (evaluation.isAmbiguous || !evaluation.isConfirmedAllocation) {
+      const unknownOutcome = await db.markTransactionUnknown({
+        reference: reservation.reference,
+        userId,
+        userEmail,
+        activationId: db.isValidActivationId(finalOrderPayload?.id) ? String(finalOrderPayload.id) : null,
+        phone: db.isValidPhoneNumber(finalOrderPayload?.phone) ? String(finalOrderPayload.phone) : null,
+        country: targetCountry,
+        service: targetProduct,
+        operator: authoritativeOperator,
+        amountNGN: authoritativePriceNGN,
+        providerStatus: evaluation.providerStatus,
+        httpStatus: providerResult.httpStatus,
+        sanitizedProviderResponse: sanitizedResponse,
+        reason: evaluation.reason,
+      });
+
+      return res.status(202).json({
+        success: false,
+        status: db.TX_STATES.UNKNOWN,
+        providerStatus: evaluation.providerStatus,
+        httpStatus: providerResult.httpStatus,
+        refundStatus: db.REFUND_STATES.PENDING_RECONCILIATION,
+        reference: reservation.reference,
+        id: db.isValidActivationId(finalOrderPayload?.id) ? String(finalOrderPayload.id) : null,
+        phone: null,
+        number: null,
+        operator: authoritativeOperator,
+        price: authoritativePriceNGN,
+        newBalance: reservation.balance,
+        balance: reservation.balance,
+        message: 'Your transaction is being verified with the network provider. Please check My Numbers or Transactions for the final status.',
+        error: evaluation.reason || 'Transaction verification in progress.',
+        order: unknownOutcome?.order || null,
+      });
+    }
+
+    // CASE 3: Verified Allocation (Valid Activation ID + Valid Allocated Phone Number + Active Provider Status)
+    // STEP 11, STEP 12, STEP 13: Persist activation & phone number, confirm allocation, and finalize wallet debit
+    const confirmedId = String(finalOrderPayload.id).trim();
+    const confirmedPhone = String(finalOrderPayload.phone).trim();
+    const confirmedOperator = String(finalOrderPayload.operator || authoritativeOperator).toLowerCase();
+
+    try {
+      const finalized = await db.finalizePurchaseTransaction({
+        reference: reservation.reference,
+        userId,
+        userEmail,
+        activationId: confirmedId,
+        phone: confirmedPhone,
+        country: targetCountry,
+        service: targetProduct,
+        operator: confirmedOperator,
+        amountNGN: authoritativePriceNGN,
+        providerStatus: evaluation.providerStatus,
+        httpStatus: providerResult.httpStatus || 200,
+        sanitizedProviderResponse: sanitizedResponse,
+        smsCode: finalOrderPayload.sms?.[0]?.code || finalOrderPayload.code || null,
+      });
+
+      // STEP 14: Return verified activation details to the customer
+      return res.status(200).json({
+        success: true,
+        status: db.TX_STATES.SUCCESSFUL,
+        providerStatus: evaluation.providerStatus,
+        httpStatus: providerResult.httpStatus || 200,
+        refundStatus: db.REFUND_STATES.DEBITED,
+        reference: reservation.reference,
+        order: {
+          ...finalOrderPayload,
+          id: confirmedId,
+          phone: confirmedPhone,
+          operator: confirmedOperator,
+          country: targetCountry,
+          product: targetProduct,
+          price: authoritativePriceNGN,
+          status: evaluation.providerStatus,
+          internalStatus: db.TX_STATES.SUCCESSFUL,
+          reference: reservation.reference,
+        },
+        id: confirmedId,
+        phone: confirmedPhone,
+        number: confirmedPhone,
+        operator: confirmedOperator,
+        country: targetCountry,
+        product: targetProduct,
+        price: authoritativePriceNGN,
+        newBalance: reservation.balance,
+        balance: reservation.balance,
+        transaction: finalized.transaction,
+      });
+    } catch (persistErr) {
+      console.error('[Buy Activation] Persistence error after upstream allocation:', persistErr.message);
+      // Scenario 14: Database persistence failure after provider allocated a number.
+      // Attempt to cancel upstream order and release customer wallet reservation so customer never loses funds.
+      let cancelledUpstream = false;
+      try {
+        await fivesim.cancelOrder(confirmedId);
+        cancelledUpstream = true;
+      } catch (_) {}
+
+      if (cancelledUpstream) {
+        const refundOut = await db.releaseOrRefundTransaction({
+          reference: reservation.reference,
+          orderId: confirmedId,
+          userId,
+          targetStatus: db.TX_STATES.FAILED,
+          providerStatus: 'PERSISTENCE_ROLLBACK',
+          httpStatus: 500,
+          sanitizedProviderResponse: sanitizedResponse,
+          reason: 'Database persistence failure — upstream order cancelled and wallet reservation released',
+        });
+        return res.status(500).json({
+          success: false,
+          status: db.TX_STATES.FAILED,
+          refundStatus: db.REFUND_STATES.RELEASED,
+          refunded: true,
+          reference: reservation.reference,
+          newBalance: refundOut.balance,
+          balance: refundOut.balance,
+          error: 'Could not save activation record; order was cancelled and your wallet was not charged.',
+        });
+      }
+
+      // If upstream cancel did not succeed, mark transaction UNKNOWN so reconciliation can recover it
+      await db.markTransactionUnknown({
+        reference: reservation.reference,
+        userId,
+        userEmail,
+        activationId: confirmedId,
+        phone: confirmedPhone,
+        country: targetCountry,
+        service: targetProduct,
+        operator: confirmedOperator,
+        amountNGN: authoritativePriceNGN,
+        providerStatus: evaluation.providerStatus,
+        httpStatus: providerResult.httpStatus || 200,
+        sanitizedProviderResponse: sanitizedResponse,
+        reason: `Database persistence error (${persistErr.message}); retained for reconciliation`,
+      });
+
+      return res.status(202).json({
+        success: false,
+        status: db.TX_STATES.UNKNOWN,
+        reference: reservation.reference,
+        id: confirmedId,
+        newBalance: reservation.balance,
+        balance: reservation.balance,
+        error: 'Transaction is being verified due to a temporary storage error.',
+      });
+    }
   } catch (err) {
-    console.error('[Buy Activation] Error:', err.message);
+    console.error('[Buy Activation] Unexpected error:', err.message);
+    if (reservation && reservation.reference) {
+      try {
+        await db.releaseOrRefundTransaction({
+          reference: reservation.reference,
+          userId,
+          targetStatus: db.TX_STATES.FAILED,
+          providerStatus: 'INTERNAL_ERROR',
+          httpStatus: 500,
+          reason: `Internal error before provider allocation (${err.message}) — reservation released`,
+        });
+      } catch (_) {}
+    }
     return res.status(500).json({
       success: false,
-      error: err.message || 'Failed to process number purchase.'
+      status: db.TX_STATES.FAILED,
+      error: err.message || 'Failed to process number purchase.',
     });
+  } finally {
+    db.releasePurchaseLock(lockKey);
+  }
+});
+
+// Customer-accessible endpoint to check/reconcile a specific transaction reference
+router.post('/transactions/:reference/reconcile', authenticate, async (req, res) => {
+  const userId = req.user.id || req.user._id;
+  const ref = String(req.params.reference || '').trim();
+  if (!ref) {
+    return res.status(400).json({ success: false, error: 'Transaction reference is required.' });
+  }
+  try {
+    const tx = await db.findTransactionByReference(ref);
+    if (!tx || String(tx.user_id) !== String(userId)) {
+      return res.status(404).json({ success: false, error: 'Transaction not found.' });
+    }
+    const outcome = await db.reconcileSingleTransaction(tx, fivesim);
+    const wallet = await db.getUserWallet(userId);
+    return res.status(200).json({
+      success: true,
+      ...outcome,
+      balance: wallet ? wallet.balance : 0,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message || 'Reconciliation failed.' });
   }
 });
 
@@ -372,6 +827,7 @@ router.get('/user/orders', authenticate, handleGetUserOrders);
 
 router.get('/order/:id', authenticate, async (req, res) => {
   const orderId = req.params.id;
+  const userId = req.user.id || req.user._id;
   if (!orderId) {
     return res.status(400).json({ success: false, error: 'Order ID is required.' });
   }
@@ -384,10 +840,23 @@ router.get('/order/:id', authenticate, async (req, res) => {
 
     // Sync live order status & SMS code to database
     try {
-      const liveStatus = data?.status || data?.order?.status;
-      const smsCode = data?.sms?.[0]?.code || data?.code || null;
+      const liveStatus = String(data?.status || data?.order?.status || '').toUpperCase();
+      const smsList = Array.isArray(data?.sms) ? data.sms : [];
+      const smsCode = smsList[0]?.code || data?.code || null;
       if (liveStatus) {
         await db.updateOrderStatus(orderId, liveStatus, smsCode, data);
+        // If order expired or was cancelled/banned without receiving SMS, automatically refund once
+        if (['CANCELED', 'CANCELLED', 'TIMEOUT', 'EXPIRED', 'BANNED'].includes(liveStatus) && smsList.length === 0 && !smsCode) {
+          await db.releaseOrRefundTransaction({
+            orderId: String(orderId),
+            userId,
+            targetStatus: ['TIMEOUT', 'EXPIRED'].includes(liveStatus) ? db.TX_STATES.EXPIRED : db.TX_STATES.REFUNDED,
+            providerStatus: liveStatus,
+            httpStatus: 200,
+            sanitizedProviderResponse: data,
+            reason: `Automatic refund for ${liveStatus.toLowerCase()} order #${orderId} (no SMS received)`,
+          });
+        }
       }
     } catch (_) {}
 
@@ -407,7 +876,7 @@ router.post('/order/:id/finish', authenticate, async (req, res) => {
       await db.updateOrderStatus(orderId, 'FINISHED', null, data);
     } catch (_) {}
 
-    return res.status(200).json({ success: true, data });
+    return res.status(200).json({ success: true, status: db.TX_STATES.SUCCESSFUL, providerStatus: 'FINISHED', data });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Failed to finish order.' });
   }
@@ -421,19 +890,33 @@ router.post('/order/:id/cancel', authenticate, async (req, res) => {
     if (!fivesim) return res.status(503).json({ success: false, error: 'SMS service unavailable.' });
     const data = await fivesim.cancelOrder(orderId);
 
-    // Sync cancelled status to database
     try {
       await db.updateOrderStatus(orderId, 'CANCELED', null, data);
     } catch (_) {}
 
-    // If order was debited, issue refund
-    const existingTx = await db.findTransactionByReference(`BUY-${orderId}`);
-    if (existingTx && existingTx.amount < 0) {
-      const refundAmt = Math.abs(parseFloat(existingTx.amount));
-      await db.refundUserWallet(userId, refundAmt, orderId, `Refund for cancelled order #${orderId}`);
-    }
+    // Issue single idempotent refund for cancelled activation
+    const refundOut = await db.releaseOrRefundTransaction({
+      orderId: String(orderId),
+      userId,
+      targetStatus: db.TX_STATES.REFUNDED,
+      providerStatus: 'CANCELED',
+      httpStatus: 200,
+      sanitizedProviderResponse: data,
+      reason: `Refund for cancelled order #${orderId}`,
+    });
 
-    return res.status(200).json({ success: true, message: 'Order cancelled and refunded if applicable.', data });
+    const wallet = await db.getUserWallet(userId);
+    return res.status(200).json({
+      success: true,
+      status: db.TX_STATES.REFUNDED,
+      refundStatus: db.REFUND_STATES.REFUNDED,
+      refunded: refundOut.refunded || refundOut.alreadyRefunded,
+      alreadyRefunded: Boolean(refundOut.alreadyRefunded),
+      balance: wallet ? wallet.balance : refundOut.balance,
+      newBalance: wallet ? wallet.balance : refundOut.balance,
+      message: 'Order cancelled and wallet refunded.',
+      data,
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Failed to cancel order.' });
   }
@@ -447,18 +930,32 @@ router.post('/order/:id/ban', authenticate, async (req, res) => {
     if (!fivesim) return res.status(503).json({ success: false, error: 'SMS service unavailable.' });
     const data = await fivesim.banOrder(orderId);
 
-    // Sync banned status to database
     try {
       await db.updateOrderStatus(orderId, 'BANNED', null, data);
     } catch (_) {}
 
-    const existingTx = await db.findTransactionByReference(`BUY-${orderId}`);
-    if (existingTx && existingTx.amount < 0) {
-      const refundAmt = Math.abs(parseFloat(existingTx.amount));
-      await db.refundUserWallet(userId, refundAmt, orderId, `Refund for banned order #${orderId}`);
-    }
+    const refundOut = await db.releaseOrRefundTransaction({
+      orderId: String(orderId),
+      userId,
+      targetStatus: db.TX_STATES.REFUNDED,
+      providerStatus: 'BANNED',
+      httpStatus: 200,
+      sanitizedProviderResponse: data,
+      reason: `Refund for banned order #${orderId}`,
+    });
 
-    return res.status(200).json({ success: true, message: 'Order banned and refunded if applicable.', data });
+    const wallet = await db.getUserWallet(userId);
+    return res.status(200).json({
+      success: true,
+      status: db.TX_STATES.REFUNDED,
+      refundStatus: db.REFUND_STATES.REFUNDED,
+      refunded: refundOut.refunded || refundOut.alreadyRefunded,
+      alreadyRefunded: Boolean(refundOut.alreadyRefunded),
+      balance: wallet ? wallet.balance : refundOut.balance,
+      newBalance: wallet ? wallet.balance : refundOut.balance,
+      message: 'Order banned and wallet refunded.',
+      data,
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: 'Failed to ban order.' });
   }

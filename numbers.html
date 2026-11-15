@@ -25,7 +25,7 @@
   <!-- Official Theme-Aware Logo Switching Engine -->
   <script src="brand-logo.js?v=1.1"></script>
 </head>
-<body class="dark-theme">
+<body class="dark-theme my-numbers-page">
   <script>
     // Immediate early theme application
     if (localStorage.getItem('dashboardTheme') === 'light') {
@@ -94,7 +94,7 @@
         <a href="dashboard.html" class="sidebar-brand-link">
           <img src="nurasms.comLF.png" alt="NuraXQ" class="sidebar-logo nuraxq-theme-logo">
         </a>
-        <div class="close" id="close-btn" onclick="document.getElementById('aside').classList.remove('active'); document.getElementById('sidebarBackdrop').classList.remove('active');" aria-label="Close sidebar">
+        <div class="close" id="close-btn" onclick="if (window.closeMyNumbersSidebar) { window.closeMyNumbersSidebar(); } else { var a = document.getElementById('aside'); var b = document.getElementById('sidebarBackdrop'); if (a) a.classList.remove('open', 'active'); if (b) b.classList.remove('active'); document.body.classList.remove('sidebar-mobile-open', 'sidebar-expanded'); }" aria-label="Close sidebar">
           <i class="ph ph-caret-left"></i>
         </div>
       </div>

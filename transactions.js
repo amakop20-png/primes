@@ -431,20 +431,52 @@
         minute: '2-digit'
       }) : '—';
 
-      const status = String(tx.status || 'success').toLowerCase();
-      const isSuccess = status === 'success' || status === 'completed';
-      const isPending = status === 'pending';
-      const statusClass = isSuccess ? 'status-success' : (isPending ? 'status-pending' : 'status-failed');
-      const statusLabel = isSuccess ? 'Success' : (isPending ? 'Pending' : 'Failed');
+      const rawStatus = String(tx.internalStatus || tx.status || 'PENDING').toUpperCase();
+      const refundStatus = String(tx.refundStatus || '').toUpperCase();
 
       // Cross-reference purchase order for Phone number and SMS OTP code
       let matchedOrder = tx.orderData || null;
       if (!matchedOrder && tx.reference) {
         const cleanRef = String(tx.reference).replace(/^BUY-?/i, '').trim();
-        matchedOrder = storedOrders.find(o => String(o.orderId || o.id) === cleanRef);
+        matchedOrder = storedOrders.find(o => String(o.orderId || o.id || o.reference) === cleanRef || String(o.reference) === String(tx.reference));
       }
       const phone = matchedOrder?.phone || tx.phone || null;
+      const hasValidPhone = Boolean(phone && phone !== '—' && !String(phone).toLowerCase().includes('loading'));
       const smsCode = matchedOrder?.smsCode || tx.smsCode || tx.code || null;
+
+      // Authoritative state mapping (Phase 3 & Phase 6)
+      let effectiveStatus = rawStatus;
+      if (rawType === 'purchase' && ['SUCCESS', 'SUCCESSFUL', 'COMPLETED', 'FINISHED'].includes(rawStatus) && !hasValidPhone && !tx.activationId) {
+        effectiveStatus = 'UNKNOWN';
+      }
+
+      const isSuccess = ['SUCCESS', 'SUCCESSFUL', 'COMPLETED', 'FINISHED'].includes(effectiveStatus);
+      const isUnknown = effectiveStatus === 'UNKNOWN';
+      const isPending = ['PENDING', 'PROCESSING', 'WAITING'].includes(effectiveStatus);
+      const isRefunded = effectiveStatus === 'REFUNDED' || refundStatus === 'REFUNDED' || refundStatus === 'RELEASED';
+      const isExpired = effectiveStatus === 'EXPIRED' || effectiveStatus === 'TIMEOUT';
+
+      let statusClass = 'status-failed';
+      let statusLabel = 'Failed';
+      if (isSuccess) {
+        statusClass = 'status-success';
+        statusLabel = 'Successful';
+      } else if (isUnknown) {
+        statusClass = 'status-pending';
+        statusLabel = 'Verifying (Unknown)';
+      } else if (isPending) {
+        statusClass = 'status-pending';
+        statusLabel = effectiveStatus === 'PROCESSING' ? 'Processing' : 'Pending';
+      } else if (isRefunded) {
+        statusClass = 'status-pending';
+        statusLabel = effectiveStatus === 'FAILED' ? 'Failed (Refunded)' : 'Refunded';
+      } else if (isExpired) {
+        statusClass = 'status-failed';
+        statusLabel = 'Expired';
+      }
+
+      const txRef = tx.reference || tx.ref || '';
+      const operatorBadge = tx.operator ? `<span style="font-size:11px; color:var(--tn-text-muted); font-family:monospace;">(${escapeHTML(tx.operator)})</span>` : '';
 
       return `
         <tr class="tn-tx-row" data-id="${tx.id || displayId}">
@@ -453,19 +485,28 @@
             <div style="display:flex; flex-direction:column; gap:4px;">
               <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                 <span class="tn-type-pill ${typeClass}">${typeLabel}</span>
-                ${(phone && phone !== '—') ? `
+                ${operatorBadge}
+                ${hasValidPhone ? `
                   <span style="font-family:monospace; font-size:12px; font-weight:700; color:var(--text);">${escapeHTML(phone)}</span>
                   <button type="button" class="btn-copy-mini" onclick="event.stopPropagation(); navigator.clipboard.writeText('${escapeHTML(phone)}');" title="Copy Number" style="background:none; border:none; color:inherit; cursor:pointer; padding:0 2px;"><i class="ph ph-copy"></i></button>
                 ` : ''}
+                ${txRef ? `<span style="font-family:monospace; font-size:11px; color:var(--tn-text-muted);">Ref: ${escapeHTML(txRef)}</span>` : ''}
               </div>
               ${smsCode ? `
                 <div style="display:inline-flex; align-items:center; gap:4px; font-size:11.5px; font-weight:800; color:var(--tn-success, #10b981);">
                   <i class="ph ph-shield-check"></i> Code: ${escapeHTML(smsCode)}
                   <button type="button" class="btn-copy-mini" onclick="event.stopPropagation(); navigator.clipboard.writeText('${escapeHTML(smsCode)}'); alert('Code copied: ${escapeHTML(smsCode)}');" title="Copy OTP" style="background:none; border:none; color:#10b981; cursor:pointer; padding:0 2px;"><i class="ph ph-copy"></i></button>
                 </div>
+              ` : (isUnknown ? `
+                <div style="display:inline-flex; align-items:center; gap:8px; font-size:11px; color:#f59e0b; font-weight:600;">
+                  <span><i class="ph ph-warning-circle"></i> Transaction is being verified (no phone confirmed yet).</span>
+                  ${txRef ? `<button type="button" onclick="window.verifyUnknownTx('${escapeHTML(txRef)}')" style="background:rgba(245,158,11,0.15); border:1px solid #f59e0b; color:#f59e0b; border-radius:4px; padding:1px 6px; font-size:10.5px; cursor:pointer;">Verify Now</button>` : ''}
+                </div>
+              ` : (rawType === 'purchase' && isPending ? `
+                <span style="font-size:11px; color:var(--tn-text-muted);"><i class="ph ph-circle-notch tn-spin"></i> Processing allocation...</span>
               ` : (rawType === 'purchase' && !isSuccess ? `
-                <span style="font-size:11px; color:var(--tn-text-muted);"><i class="ph ph-circle-notch tn-spin"></i> Waiting for SMS...</span>
-              ` : '')}
+                <span style="font-size:11px; color:var(--tn-text-muted);">${isRefunded ? 'Wallet refunded / reservation released' : 'No number allocated'}</span>
+              ` : '')))}
             </div>
           </td>
           <td class="col-amount ${isCredit ? 'amount-credit' : 'amount-debit'}">${formattedAmt}</td>
@@ -477,5 +518,17 @@
       `;
     }).join('');
   }
+
+  window.verifyUnknownTx = async function (reference) {
+    if (!reference || typeof reconcileTransaction !== 'function') return;
+    try {
+      const res = await reconcileTransaction(reference);
+      await fetchLiveHeaderBalance();
+      await fetchTransactions(currentPage);
+      alert(res?.message || `Transaction ${reference} status: ${res?.status || 'Verified'}`);
+    } catch (err) {
+      alert(err.message || 'Could not verify transaction at this time.');
+    }
+  };
 
 })();
