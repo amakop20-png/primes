@@ -90,24 +90,28 @@ main.container {
   align-items: center;
   justify-content: space-between;
   min-height: 70px;
-  padding: 10px 28px;
+  height: 70px;
+  padding: 0 28px;
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border);
   transition: background-color 0.2s ease, border-color 0.2s ease;
-  gap: 16px;
+  gap: 20px;
+  box-sizing: border-box;
 }
 
 body.dark-theme .dash-header {
   background: rgba(19, 27, 46, 0.92);
 }
 
+.dash-header .header-left,
 .header-left {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
+  gap: 12px;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 /* Desktop Header: space-between keeps logo on the left and controls on the right */
@@ -117,25 +121,31 @@ body.dark-theme .dash-header {
   }
 }
 
+.dash-header .header-right,
 .header-right {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
+  flex: 0 0 auto;
+  flex-shrink: 0;
 }
 
 .dash-header .toggle-btn {
   width: 38px;
   height: 38px;
+  min-width: 38px;
   border-radius: 10px;
   background: var(--border-light);
   border: 1px solid var(--border);
   color: var(--text);
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 10px;
+  font-size: 18px;
   cursor: pointer;
   transition: all 0.15s ease;
+  flex-shrink: 0;
+  box-sizing: border-box;
 }
 
 .dash-header .toggle-btn:hover {
@@ -145,12 +155,17 @@ body.dark-theme .dash-header {
 }
 
 .dash-header .logo {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  text-decoration: none;
-  height: 54px;
-  width: 500px;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  text-decoration: none !important;
+  width: 186px !important;
+  max-width: 186px !important;
+  min-width: 150px !important;
+  height: 46px !important;
+  max-height: 46px !important;
+  overflow: hidden !important;
+  flex-shrink: 0 !important;
 }
 
 .dash-header .logo img,
@@ -159,9 +174,10 @@ body.dark-theme .dash-header {
 .dash-header .nura-sq-logo,
 .dash-header .nuraxq-theme-logo {
   display: block !important;
-  height: 50px !important;
-  width: 100% !important;
-  
+  height: 168px !important;
+  max-height: none !important;
+  width: auto !important;
+  max-width: none !important;
   margin: 0 !important;
   object-fit: contain !important;
   flex-shrink: 0 !important;
@@ -193,25 +209,23 @@ body.dark-theme .header__logo-text {
   color: #C084FC !important;
 }
 
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-/* Currency Switcher Pill */
+/* Currency Switcher Pill (Unified 38px height on Desktop) */
+.dash-header .currency-switch.currency-switch-toggle,
+.dash-header .currency-switch-toggle,
 .currency-switch-toggle {
   background: var(--border-light);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 3px 4px;
-  height: 38px;
+  padding: 3px !important;
+  height: 38px !important;
+  min-width: 124px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
   cursor: pointer;
   transition: all 0.2s ease;
+  flex-shrink: 0;
 }
 
 .currency-switch-toggle:hover {
@@ -219,16 +233,20 @@ body.dark-theme .header__logo-text {
   box-shadow: 0 2px 6px rgba(124, 58, 237, 0.08);
 }
 
+.dash-header .currency-switch-toggle .cswitch-track,
 .cswitch-track {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   height: 100%;
+  width: 100%;
 }
 
+.dash-header .currency-switch-toggle .cswitch-item,
 .cswitch-item {
   padding: 0 11px;
   height: 30px;
+  min-width: 56px;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 700;
@@ -347,13 +365,14 @@ body.dark-theme .cswitch-item.active {
 }
 
 /* User Profile Toggle Button */
-.profile-toggle {
+.dash-header .profile-dropdown > .profile-toggle:not(.notif-btn-toggle),
+.profile-toggle:not(.notif-btn-toggle) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   height: 38px;
-  min-width: 38px;
-  padding: 0 10px;
+  min-width: 48px;
+  padding: 0 11px;
   box-sizing: border-box;
   border-radius: 999px;
   background: var(--border-light);
@@ -365,11 +384,33 @@ body.dark-theme .cswitch-item.active {
   font-weight: 700;
   gap: 6px;
   transition: all 0.15s ease;
+  flex-shrink: 0;
 }
 
 .profile-toggle i.ph-user-circle {
-  font-size: 22px;
-  line-height: 1;
+  font-size: 22px !important;
+  line-height: 1 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.profile-toggle img.avatar-thumb {
+  margin-right: 0 !important;
+  flex-shrink: 0;
+}
+
+/* Ensure Notification & Profile Dropdowns have clean desktop/tablet widths */
+#notifDropdown.dropdown-content {
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+}
+
+#dropdown.dropdown-content {
+  min-width: 240px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
 }
 
 .profile-toggle:hover {
@@ -2804,7 +2845,81 @@ body.dark-theme aside .mode-dot {
   }
 }
 
-/* ── Mobile Sidebar Drawer & Backdrop ── */
+/* ── Tablet Header Optimization (769px–1024px) ── */
+@media (min-width: 769px) and (max-width: 1024px) {
+  .dash-header {
+    min-height: 64px !important;
+    height: 64px !important;
+    padding: 0 18px !important;
+    gap: 12px !important;
+  }
+
+  .dash-header .header-left,
+  .header-left {
+    gap: 10px !important;
+    flex: 0 1 auto !important;
+    min-width: 0 !important;
+  }
+
+  .dash-header .logo {
+    width: 160px !important;
+    max-width: 160px !important;
+    min-width: 135px !important;
+    height: 42px !important;
+    max-height: 42px !important;
+    overflow: hidden !important;
+  }
+
+  .dash-header .logo img,
+  .dash-header .logo .nuraxq-logo,
+  .dash-header .logo .nuraxq-theme-logo {
+    height: 148px !important;
+    max-height: none !important;
+    width: auto !important;
+    max-width: none !important;
+  }
+
+  .dash-header .header-right,
+  .header-right {
+    gap: 10px !important;
+    flex: 0 0 auto !important;
+  }
+
+  .dash-header .sound-toggle-btn,
+  .dash-header #soundToggleBtn,
+  .dash-header .notif-btn-toggle,
+  .dash-header #notifToggle {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+  }
+
+  .dash-header .currency-switch,
+  .dash-header .currency-switch.currency-switch-toggle,
+  .dash-header #currencySwitch {
+    height: 36px !important;
+    min-width: 0 !important;
+    padding: 3px !important;
+  }
+
+  .dash-header .currency-switch-toggle .cswitch-item,
+  .dash-header .cswitch-item {
+    height: 28px !important;
+    min-width: 0 !important;
+    padding: 0 9px !important;
+    font-size: 11.5px !important;
+    gap: 3px !important;
+  }
+
+  .dash-header .profile-dropdown > .profile-toggle:not(.notif-btn-toggle),
+  .dash-header #profileToggle {
+    height: 36px !important;
+    min-width: 44px !important;
+    padding: 0 9px !important;
+    gap: 5px !important;
+  }
+}
+
 /* ── Mobile Sidebar Drawer & Master Mobile Responsive Engine ── */
 @media (max-width: 768px) {
   html, body {
@@ -2817,59 +2932,53 @@ body.dark-theme aside .mode-dot {
   .dash-header {
     width: 100% !important;
     margin-left: 0 !important;
-    min-height: 60px !important;
+    min-height: 62px !important;
     height: auto !important;
-    padding: 10px 16px !important;
+    padding: 8px 14px !important;
+    gap: 10px !important;
     box-sizing: border-box !important;
     display: flex !important;
+    flex-wrap: nowrap !important;
     align-items: center !important;
     justify-content: space-between !important;
   }
 
+  .dash-header .header-left,
   .header-left {
     display: flex !important;
     align-items: center !important;
-    gap: 8px !important;
-    min-width: 0 !important;
-    flex: 0 0 auto !important;
-  }
-
-  .dash-header .toggle-btn {
-    width: 38px !important;
-    height: 38px !important;
-    min-width: 38px !important;
-    border-radius: 10px !important;
-    flex-shrink: 0 !important;
-  }
-
-    .dash-header {
-    justify-content: space-between !important;
-  }
-
-  .header-left {
-    display: flex !important;
-    align-items: center !important;
-    gap: 10px !important;
+    gap: 9px !important;
     min-width: 0 !important;
     flex: 0 1 auto !important;
+  }
+
+  .dash-header .toggle-btn,
+  #toggle-btn {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    border-radius: 10px !important;
+    font-size: 18px !important;
+    flex-shrink: 0 !important;
   }
 
   .dash-header .logo {
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
-    width: 168px !important;
-    max-width: 168px !important;
-    min-width: 145px !important;
-    height: 44px !important;
-    max-height: 44px !important;
+    width: 148px !important;
+    max-width: 148px !important;
+    min-width: 118px !important;
+    height: 40px !important;
+    max-height: 40px !important;
     overflow: hidden !important;
+    flex-shrink: 1 !important;
   }
 
   .dash-header .logo img,
   .dash-header .logo .nuraxq-logo,
   .dash-header .logo .nuraxq-theme-logo {
-    height: 156px !important;
+    height: 140px !important;
     max-height: none !important;
     width: auto !important;
     max-width: none !important;
@@ -2899,13 +3008,17 @@ body.dark-theme aside .mode-dot {
     flex-shrink: 0 !important;
   }
 
-    .header-right {
+  .dash-header .header-right,
+  .header-right {
     display: flex !important;
     align-items: center !important;
+    justify-content: flex-end !important;
     gap: 7px !important;
-    flex-shrink: 0 !important;
+    flex: 0 0 auto !important;
+    min-width: 0 !important;
   }
 
+  .dash-header .sound-toggle-btn,
   .sound-toggle-btn,
   #soundToggleBtn {
     width: 36px !important;
@@ -2920,7 +3033,9 @@ body.dark-theme aside .mode-dot {
     flex-shrink: 0 !important;
   }
 
-  .notif-btn-toggle {
+  .dash-header .notif-btn-toggle,
+  .notif-btn-toggle,
+  #notifToggle {
     width: 36px !important;
     height: 36px !important;
     min-width: 36px !important;
@@ -2932,29 +3047,47 @@ body.dark-theme aside .mode-dot {
     flex-shrink: 0 !important;
   }
 
-  .currency-switch {
-    padding: 2px 4px !important;
-    height: 34px !important;
+  .dash-header .currency-switch,
+  .dash-header .currency-switch.currency-switch-toggle,
+  .currency-switch.currency-switch-toggle,
+  .currency-switch,
+  #currencySwitch {
+    padding: 3px !important;
+    height: 36px !important;
+    min-width: 0 !important;
     border-radius: 999px !important;
     flex-shrink: 0 !important;
   }
 
+  .dash-header .cswitch-track,
   .cswitch-track {
     gap: 2px !important;
     height: 100% !important;
   }
 
+  .dash-header .currency-switch-toggle .cswitch-item,
+  .currency-switch-toggle .cswitch-item,
   .cswitch-item {
-    padding: 0 7px !important;
+    padding: 0 8px !important;
     height: 28px !important;
+    min-width: 0 !important;
     font-size: 11px !important;
     font-weight: 700 !important;
+    gap: 3px !important;
     border-radius: 999px !important;
   }
 
-  .profile-dropdown button.profile-toggle {
+  .dash-header .cswitch-code,
+  .cswitch-code {
+    display: inline !important;
+  }
+
+  .dash-header .profile-dropdown > button.profile-toggle:not(.notif-btn-toggle),
+  .profile-dropdown button.profile-toggle:not(.notif-btn-toggle),
+  #profileToggle {
+    width: auto !important;
     height: 36px !important;
-    min-width: 36px !important;
+    min-width: 42px !important;
     padding: 0 8px !important;
     border-radius: 999px !important;
     display: inline-flex !important;
@@ -2962,6 +3095,13 @@ body.dark-theme aside .mode-dot {
     justify-content: center !important;
     flex-shrink: 0 !important;
     gap: 4px !important;
+  }
+
+  .dash-header .profile-toggle .dropdown-arrow,
+  .profile-toggle .dropdown-arrow,
+  #dropdownArrow {
+    display: inline-block !important;
+    font-size: 13px !important;
   }
 
   /* Dropdown Menus Containment */
@@ -3345,44 +3485,55 @@ body.dark-theme aside .mode-dot {
 
 /* ── Standard Phones (376px–480px) ── */
 @media (max-width: 480px) {
-    .dash-header {
-    padding: 8px 12px !important;
-    min-height: 56px !important;
+  .dash-header {
+    padding: 8px 10px !important;
+    min-height: 58px !important;
+    gap: 8px !important;
     justify-content: space-between !important;
   }
+
   .dash-header .logo {
-    width: 138px !important;
-    max-width: 138px !important;
-    min-width: 120px !important;
-    height: 40px !important;
-    max-height: 40px !important;
+    width: 122px !important;
+    max-width: 122px !important;
+    min-width: 100px !important;
+    height: 38px !important;
+    max-height: 38px !important;
+    overflow: hidden !important;
+    flex-shrink: 1 !important;
   }
+
   .dash-header .logo img,
   .dash-header .logo .nuraxq-logo,
   .dash-header .logo .nuraxq-theme-logo {
-    height: 130px !important;
+    height: 116px !important;
     max-height: none !important;
     width: auto !important;
     max-width: none !important;
   }
 
+  .dash-header .header-left,
   .header-left {
     gap: 6px !important;
-    flex: 0 0 auto !important;
+    flex: 0 1 auto !important;
+    min-width: 0 !important;
   }
 
+  .dash-header .header-right,
   .header-right {
     gap: 5px !important;
-    flex-shrink: 0 !important;
+    flex: 0 0 auto !important;
+    min-width: 0 !important;
   }
 
+  .dash-header .toggle-btn,
   #toggle-btn {
     width: 34px !important;
     height: 34px !important;
     min-width: 34px !important;
-    font-size: 16px !important;
+    font-size: 17px !important;
   }
 
+  .dash-header .sound-toggle-btn,
   .sound-toggle-btn,
   #soundToggleBtn {
     width: 34px !important;
@@ -3391,7 +3542,9 @@ body.dark-theme aside .mode-dot {
     font-size: 15px !important;
   }
 
-  .notif-btn-toggle {
+  .dash-header .notif-btn-toggle,
+  .notif-btn-toggle,
+  #notifToggle {
     width: 34px !important;
     height: 34px !important;
     min-width: 34px !important;
@@ -3401,26 +3554,46 @@ body.dark-theme aside .mode-dot {
     font-size: 16px !important;
   }
 
-  .currency-switch {
-    padding: 2px 3px !important;
-    height: 32px !important;
+  .dash-header .currency-switch,
+  .dash-header .currency-switch.currency-switch-toggle,
+  .currency-switch.currency-switch-toggle,
+  .currency-switch,
+  #currencySwitch {
+    padding: 2.5px !important;
+    height: 34px !important;
+    min-width: 0 !important;
   }
 
+  .dash-header .currency-switch-toggle .cswitch-item,
+  .currency-switch-toggle .cswitch-item,
   .cswitch-item {
     padding: 0 6px !important;
-    height: 26px !important;
+    height: 27px !important;
+    min-width: 0 !important;
     font-size: 10px !important;
+    gap: 2px !important;
   }
 
-  .profile-dropdown button.profile-toggle {
-    width: 34px !important;
+  .dash-header .cswitch-code,
+  .cswitch-code {
+    display: inline !important;
+  }
+
+  .dash-header .profile-dropdown > button.profile-toggle:not(.notif-btn-toggle),
+  .profile-dropdown button.profile-toggle:not(.notif-btn-toggle),
+  #profileToggle {
+    width: auto !important;
     height: 34px !important;
-    min-width: 34px !important;
-    padding: 0 !important;
+    min-width: 38px !important;
+    padding: 0 7px !important;
+    gap: 3px !important;
   }
 
-  .profile-toggle .dropdown-arrow {
-    display: none !important;
+  .dash-header .profile-toggle .dropdown-arrow,
+  .profile-toggle .dropdown-arrow,
+  #dropdownArrow {
+    display: inline-block !important;
+    font-size: 12px !important;
   }
 
   main.container,
@@ -3458,52 +3631,98 @@ body.dark-theme aside .mode-dot {
 @media (max-width: 375px) {
   .dash-header {
     padding: 6px 8px !important;
+    min-height: 54px !important;
+    gap: 6px !important;
+  }
+
+  .dash-header .header-left,
+  .header-left {
+    gap: 5px !important;
+    flex: 0 1 auto !important;
+    min-width: 0 !important;
   }
 
   .dash-header .logo {
-    width: 124px !important;
-    max-width: 124px !important;
-    min-width: 110px !important;
-    height: 36px !important;
-    max-height: 36px !important;
+    width: 106px !important;
+    max-width: 106px !important;
+    min-width: 88px !important;
+    height: 34px !important;
+    max-height: 34px !important;
+    overflow: hidden !important;
+    flex-shrink: 1 !important;
   }
 
   .dash-header .logo img,
   .dash-header .logo .nuraxq-logo,
   .dash-header .logo .nuraxq-theme-logo {
-    height: 116px !important;
+    height: 102px !important;
     max-height: none !important;
     width: auto !important;
     max-width: none !important;
   }
 
+  .dash-header .header-right,
   .header-right {
     gap: 4px !important;
+    flex: 0 0 auto !important;
+    min-width: 0 !important;
   }
 
+  .dash-header .toggle-btn,
   #toggle-btn,
+  .dash-header .sound-toggle-btn,
   .sound-toggle-btn,
   #soundToggleBtn,
+  .dash-header .notif-btn-toggle,
   .notif-btn-toggle,
-  .profile-dropdown button.profile-toggle {
-    width: 32px !important;
-    height: 32px !important;
-    min-width: 32px !important;
+  #notifToggle {
+    width: 31px !important;
+    height: 31px !important;
+    min-width: 31px !important;
+    font-size: 14px !important;
   }
 
-  .currency-switch {
-    height: 30px !important;
+  .dash-header .currency-switch,
+  .dash-header .currency-switch.currency-switch-toggle,
+  .currency-switch.currency-switch-toggle,
+  .currency-switch,
+  #currencySwitch {
+    height: 31px !important;
+    min-width: 0 !important;
     padding: 2px !important;
   }
 
+  .dash-header .currency-switch-toggle .cswitch-item,
+  .currency-switch-toggle .cswitch-item,
   .cswitch-item {
-    padding: 0 4px !important;
-    height: 24px !important;
+    padding: 0 4.5px !important;
+    height: 25px !important;
+    min-width: 0 !important;
     font-size: 9.5px !important;
+    gap: 1.5px !important;
   }
 
+  .dash-header .cswitch-code,
   .cswitch-code {
-    display: none !important;
+    display: inline !important;
+    font-size: 9px !important;
+  }
+
+  .dash-header .profile-dropdown > button.profile-toggle:not(.notif-btn-toggle),
+  .profile-dropdown button.profile-toggle:not(.notif-btn-toggle),
+  #profileToggle {
+    width: auto !important;
+    height: 31px !important;
+    min-width: 34px !important;
+    padding: 0 5px !important;
+    gap: 2px !important;
+  }
+
+  .dash-header .profile-toggle .dropdown-arrow,
+  .profile-toggle .dropdown-arrow,
+  #dropdownArrow {
+    display: inline-block !important;
+    font-size: 11px !important;
   }
 
   main.container,
@@ -3538,6 +3757,27 @@ body.dark-theme aside .mode-dot {
     grid-template-columns: 1fr !important;
     gap: 8px !important;
     padding: 0 14px 12px !important;
+  }
+}
+
+/* ── Ultra-Narrow Phones (<= 335px): Balanced Two-Row Fallback ── */
+@media (max-width: 335px) {
+  .dash-header {
+    flex-wrap: wrap !important;
+    padding: 6px 8px !important;
+    row-gap: 6px !important;
+    column-gap: 6px !important;
+  }
+
+  .dash-header .header-left,
+  .header-left {
+    flex: 1 1 auto !important;
+  }
+
+  .dash-header .header-right,
+  .header-right {
+    flex: 1 1 auto !important;
+    justify-content: flex-end !important;
   }
 }
 
