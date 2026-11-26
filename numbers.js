@@ -41,23 +41,22 @@
   async function fetchLiveHeaderBalance() {
     const balEl = document.getElementById('headerWalletBalanceAmount');
     if (!balEl) return;
+    const sym = activeCurrency === 'USD' ? '$' : '₦';
 
     try {
       if (typeof getWalletBalance === 'function') {
         const res = await getWalletBalance(activeCurrency);
-        const data = res?.data || res || {};
-        const rawBal = Number(data.balance ?? data.walletBalance ?? 0);
-        const sym = activeCurrency === 'USD' ? '$' : '₦';
+        const rawBal = typeof normalizeWalletBalance === 'function'
+          ? normalizeWalletBalance(res, activeCurrency)
+          : Number((res?.data || res || {}).balance ?? 0);
         balEl.textContent = sym + ' ' + rawBal.toLocaleString(activeCurrency === 'USD' ? 'en-US' : 'en-NG', {
           minimumFractionDigits: 2,
           maximumFractionDigits: 2
         });
-        localStorage.setItem('_walletBalance_' + activeCurrency, String(rawBal));
       }
-    } catch (_) {
-      const cached = localStorage.getItem('_walletBalance_' + activeCurrency) || '0';
-      const sym = activeCurrency === 'USD' ? '$' : '₦';
-      balEl.textContent = sym + ' ' + Number(cached).toLocaleString(undefined, { minimumFractionDigits: 2 });
+    } catch (err) {
+      // Section 6.1: 404 means brand-new user has no wallet yet -> treat as 0.00 (never stale localStorage)
+      balEl.textContent = sym + ' 0.00';
     }
   }
 

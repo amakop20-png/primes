@@ -113,6 +113,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
     toast = new SimpleToast();
 
+    // Preserve referral code if user arrives at login page via a referral link before clicking Sign Up
+    try {
+        const refParams = new URLSearchParams(window.location.search || '');
+        const incomingRef = (
+            refParams.get('ref') ||
+            refParams.get('referral') ||
+            refParams.get('referral_code') ||
+            refParams.get('referralCode') ||
+            ''
+        ).trim().toUpperCase();
+        if (incomingRef) {
+            sessionStorage.setItem('nuraxq_referral_code', incomingRef);
+        }
+        const activeRef = incomingRef || (sessionStorage.getItem('nuraxq_referral_code') || '').trim();
+        if (activeRef) {
+            document.querySelectorAll('a[href="signup.html"]').forEach(link => {
+                link.href = `signup.html?ref=${encodeURIComponent(activeRef)}`;
+            });
+        }
+    } catch (_) {}
+
     // Check for session expired toast notification
     const authMsg = sessionStorage.getItem('auth_message');
     if (authMsg) {

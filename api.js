@@ -430,14 +430,19 @@ function normalizeVirtualAccount(data) {
     if (!data || typeof data !== 'object') return null;
 
     // Inspect possible nested objects from Paystack, custom backends, and data wrappers
+    // Includes account.dedicated_account from POST /api/create-virtual-account (Section 6.3, Gotcha #7)
     const candidates = [
         data.dedicatedAccount,
         data.dedicated_account,
+        data.account?.dedicated_account,
+        data.account?.dedicatedAccount,
         data.virtualAccount,
         data.virtual_account,
         data.account,
         data.data?.dedicatedAccount,
         data.data?.dedicated_account,
+        data.data?.account?.dedicated_account,
+        data.data?.account?.dedicatedAccount,
         data.data?.virtualAccount,
         data.data?.virtual_account,
         data.data?.account,
@@ -684,8 +689,7 @@ async function signupUser(userData) {
         password: userData.password,
         firstName: cleanFirstName,
         lastName: cleanLastName,
-        phoneNumber: cleanPhone,
-        phone: cleanPhone
+        phoneNumber: cleanPhone
     };
 
     const ref = userData.referralCode || userData.referral_code;

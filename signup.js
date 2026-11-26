@@ -99,7 +99,7 @@ function showToast(message, type = "info") {
 // Validation
 // ==============================
 function isValidUsername(username) {
-    return /^[a-zA-Z0-9]{3,}$/.test(username);
+    return /^[a-zA-Z0-9_]{3,}$/.test(username);
 }
 
 function isValidEmail(email) {
@@ -200,9 +200,13 @@ function initForm() {
             document.getElementById("accept_terms")?.checked;
 
 
-        const rawInputRef = document.getElementById("referral_code")?.value.trim() || "";
-        const storedSessionRef = (sessionStorage.getItem("nuraxq_referral_code") || "").trim();
-        const referralCode = rawInputRef || storedSessionRef;
+        const refInputEl = document.getElementById("referral_code");
+        const referralCode = refInputEl
+            ? refInputEl.value.trim().toUpperCase()
+            : (sessionStorage.getItem("nuraxq_referral_code") || "").trim().toUpperCase();
+        if (refInputEl && !referralCode) {
+            sessionStorage.removeItem("nuraxq_referral_code");
+        }
 
         // ==============================
         // Validation
@@ -225,7 +229,7 @@ function initForm() {
 
         if (!isValidUsername(username)) {
             showToast(
-                "Username must be at least 3 characters and contain only letters and numbers",
+                "Username must be at least 3 characters and contain only letters, numbers, and underscores",
                 "error"
             );
             return;

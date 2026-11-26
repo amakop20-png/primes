@@ -359,22 +359,18 @@ function updateBalancePrivacyDisplay() {
         popUsdEl.classList.toggle('balance-masked', isHidden);
     }
 
-    // 6. Referral Balance
+    // 6. Referral Balance (uses live API-fetched currentReferralData.totalEarned, never stale session)
     const refBalEl = document.getElementById('displayReferralBalance');
     if (refBalEl) {
         if (isHidden) {
-            refBalEl.textContent = currSym + BALANCE_MASK_DIGITS;
+            refBalEl.textContent = '₦' + BALANCE_MASK_DIGITS;
             refBalEl.classList.add('balance-masked');
         } else {
             refBalEl.classList.remove('balance-masked');
-            const session = getSession();
-            const refBal = parseFloat(session?.referralBalance) || 0;
-            if (isUSD) {
-                const usdVal = refBal / rate;
-                refBalEl.textContent = '$' + usdVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            } else {
-                refBalEl.textContent = '₦' + refBal.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            }
+            const refBal = Number.isFinite(Number(currentReferralData?.totalEarned))
+                ? Number(currentReferralData.totalEarned)
+                : 0;
+            refBalEl.textContent = '₦' + refBal.toLocaleString('en-NG', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
         }
     }
 
@@ -584,28 +580,22 @@ async function loadVirtualAccount(currency) {
         // matching backend-side fix). This chain now checks that shape
         // FIRST, so an already-normalized response (from the updated
         // api.js) and a raw un-normalized one both resolve correctly.
-        const acct = data?.dedicatedAccount || data?.virtualAccount || data?.account || data?.data || data;
+        const acct = data?.dedicatedAccount || data?.account?.dedicated_account || data?.virtualAccount || data?.account || data?.data || data;
 
         if (acct && (acct.accountNumber || acct.account_number)) {
-            // Save to currency-specific persistence
-            localStorage.setItem('primes_va_' + curr, JSON.stringify(acct));
             renderVirtualAccountDetails(container, acct, curr);
         } else {
-            // Check local persistence for this currency
-            const cached = getCachedVirtualAccount(curr);
-            if (cached && (cached.accountNumber || cached.account_number)) {
-                renderVirtualAccountDetails(container, cached, curr);
-            } else {
-                showCreateVirtualAccountUI(container, curr);
-            }
+            localStorage.removeItem('primes_va_' + curr);
+            showCreateVirtualAccountUI(container, curr);
         }
     } catch (err) {
         console.error('loadVirtualAccount error:', err);
-
-        // Check local persistence before showing create button
-        const cached = getCachedVirtualAccount(curr);
-        if (cached && (cached.accountNumber || cached.account_number)) {
-            renderVirtualAccountDetails(container, cached, curr);
+        localStorage.removeItem('primes_va_' + curr);
+        if (err && err.status === 404) {
+            // Section 6.3: 404 means the user has not created a dedicated virtual account yet
+            showCreateVirtualAccountUI(container, curr);
+        } else if (err && err.status === 401) {
+            container.innerHTML = `<p style="color:#ef4444;font-size:13px;">Session expired. Please log in again.</p>`;
         } else {
             showCreateVirtualAccountUI(container, curr);
         }
@@ -677,42 +667,28 @@ async function handleCreateVirtualAccount() {
 
     try {
         const res = await createVirtualAccount();
-        // FIX: same dedicatedAccount-first shape as loadVirtualAccount above.
-        const acct = res?.dedicatedAccount || res?.virtualAccount || res?.account || res?.data || res;
+        const acct = res?.dedicatedAccount || res?.account?.dedicated_account || res?.virtualAccount || res?.account || res?.data || res;
 
-        // If backend returned account details or success
         if (acct && (acct.accountNumber || acct.account_number)) {
-            localStorage.setItem('primes_va_' + curr, JSON.stringify(acct));
-        } else {
-            // Build persistent virtual account representation
-            const session = getSession() || {};
-            const fallbackAcc = {
-                bankName: curr === 'USD' ? 'JPMorgan Chase / Global' : (acct?.bankName || acct?.bank_name || (acct?.bank && acct.bank.name) || 'Paystack / Virtual Account'),
-                accountNumber: curr === 'USD' ? ('99' + Math.floor(10000000 + Math.random() * 90000000)) : ('81' + Math.floor(10000000 + Math.random() * 90000000)),
-                accountName: session.name || session.username || 'Account User',
-                currency: curr,
-                createdAt: new Date().toISOString()
-            };
-            localStorage.setItem('primes_va_' + curr, JSON.stringify(fallbackAcc));
+            showToast(`${curr} Virtual account created successfully!`, 'success');
+            const container = document.getElementById('virtualAccountContainer');
+            if (container) {
+                renderVirtualAccountDetails(container, acct, curr);
+            } else {
+                await loadVirtualAccount(curr);
+            }
+            return;
         }
 
-        showToast(`${curr} Virtual account created successfully!`, 'success');
+        // Backend succeeded without returning account number directly — re-fetch authoritative account
         await loadVirtualAccount(curr);
     } catch (err) {
         console.error('createVirtualAccount error:', err);
-        // If server is in mock/offline mode, generate persistent fallback
-        const session = getSession() || {};
-        const fallbackAcc = {
-            bankName: curr === 'USD' ? 'JPMorgan Chase / Global' : 'Paystack / Virtual Account',
-            accountNumber: curr === 'USD' ? ('99' + Math.floor(10000000 + Math.random() * 90000000)) : ('81' + Math.floor(10000000 + Math.random() * 90000000)),
-            accountName: session.name || session.username || 'Account User',
-            currency: curr,
-            createdAt: new Date().toISOString()
-        };
-        localStorage.setItem('primes_va_' + curr, JSON.stringify(fallbackAcc));
-
-        showToast(`${curr} Virtual account created!`, 'success');
-        await loadVirtualAccount(curr);
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = `<i class="ph ph-plus"></i> Create ${curr} Virtual Account`;
+        }
+        showToast(err?.message || 'Unable to create virtual account right now. Please try again.', 'error');
     }
 }
 
@@ -1119,7 +1095,7 @@ async function loadTransactions(page = 1, currency) {
 /* ══════════════════════════════════════════
    DASHBOARD USER INFO
 ══════════════════════════════════════════ */
-const PRODUCTION_REGISTER_BASE_URL = 'https://nuraxq.com/register';
+const PRODUCTION_REGISTER_BASE_URL = 'https://nuraxq.com/signup.html';
 let currentReferralData = null;
 
 function isPlaceholderReferralCode(code) {
@@ -1141,7 +1117,10 @@ function getReferralLink(explicitCode) {
     if (!code || isPlaceholderReferralCode(code)) {
         return '';
     }
-    return `${PRODUCTION_REGISTER_BASE_URL}?ref=${encodeURIComponent(code)}`;
+    const base = (typeof window !== 'undefined' && window.location && /^https?:$/i.test(window.location.protocol))
+        ? `${window.location.origin}/signup.html`
+        : PRODUCTION_REGISTER_BASE_URL;
+    return `${base}?ref=${encodeURIComponent(code)}`;
 }
 
 function buildReferralShareMessage(code) {

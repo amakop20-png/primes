@@ -66,22 +66,22 @@
   async function fetchLiveHeaderBalance() {
     const balEl = document.getElementById('headerWalletBalanceAmount');
     if (!balEl) return;
+    const sym = activeCurrency === 'USD' ? '$' : '₦';
 
     try {
       if (typeof getWalletBalance === 'function') {
         const res = await getWalletBalance(activeCurrency);
-        const data = res?.data || res || {};
-        const rawBal = Number(data.balance ?? data.walletBalance ?? 0);
-        const sym = activeCurrency === 'USD' ? '$' : '₦';
+        const rawBal = typeof normalizeWalletBalance === 'function'
+          ? normalizeWalletBalance(res, activeCurrency)
+          : Number((res?.data || res || {}).balance ?? 0);
         const formatted = sym + ' ' + rawBal.toLocaleString(activeCurrency === 'USD' ? 'en-US' : 'en-NG', {
           minimumFractionDigits: 2,
           maximumFractionDigits: 2
         });
         balEl.textContent = formatted;
-        localStorage.setItem('_walletBalance_' + activeCurrency, String(rawBal));
       }
     } catch (err) {
-      // Reset to unavailable state
+      // Section 6.1: 404 means brand-new user has no wallet yet -> display 0.00 cleanly
       balEl.textContent = sym + ' 0.00';
     }
   }

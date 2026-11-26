@@ -1791,14 +1791,23 @@ async function executePurchase(country, product, operator = null, btnEl = null) 
             });
         }
     } catch (balErr) {
-        console.error('[Purchase] Could not fetch authoritative balance:', balErr.message);
-        isBuying = false;
-        if (btnEl) {
-            btnEl.disabled = false;
-            btnEl.innerHTML = '<i class="ph ph-shopping-bag"></i> Buy Now';
+        if (balErr && balErr.status === 404) {
+            // Section 6.1: Brand-new user has no wallet record yet -> treat as 0 balance
+            walletBalance = 0;
+            const buyBalEl = document.getElementById('buyWalletBalance');
+            if (buyBalEl) {
+                buyBalEl.textContent = sym + '0.00';
+            }
+        } else {
+            console.error('[Purchase] Could not fetch authoritative balance:', balErr.message);
+            isBuying = false;
+            if (btnEl) {
+                btnEl.disabled = false;
+                btnEl.innerHTML = '<i class="ph ph-shopping-bag"></i> Buy Now';
+            }
+            showToast(balErr.message || 'Unable to connect to server to verify wallet balance.', 'error');
+            return;
         }
-        showToast(balErr.message || 'Unable to connect to server to verify wallet balance.', 'error');
-        return;
     }
 
     if (walletBalance < productPrice) {
