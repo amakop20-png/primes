@@ -688,10 +688,9 @@ async function signupUser(userData) {
         phone: cleanPhone
     };
 
-    const ref = userData.referral_code || userData.referralCode;
-    if (ref) {
-        payload.referral_code = String(ref).trim();
-        payload.referralCode = String(ref).trim();
+    const ref = userData.referralCode || userData.referral_code;
+    if (ref && String(ref).trim()) {
+        payload.referralCode = String(ref).trim().toUpperCase();
     }
 
     return await apiRequest('/api/signup', {
@@ -718,21 +717,24 @@ async function resetPassword(token, newPassword) {
         method: 'POST',
         body: JSON.stringify({
             token: cleanToken,
-            password: newPassword,
-            newPassword: newPassword
+            password: newPassword
         }),
         suppressAuthRedirect: true
     });
 }
 
 /* ==========================================
-   REFERRAL SYSTEM INTEGRATION
+   REFERRAL SYSTEM INTEGRATION (Section 7)
 ========================================== */
 
-async function getReferralStats() {
-    return await apiRequest('/api/referrals', {
+async function getReferralMe() {
+    return await apiRequest('/api/referral/me', {
         method: 'GET'
     });
+}
+
+async function getReferralStats() {
+    return await getReferralMe();
 }
 
 async function validateReferralCode(code) {
@@ -937,6 +939,7 @@ window.signupUser = signupUser;
 window.signup = signupUser;
 window.forgotPassword = forgotPassword;
 window.resetPassword = resetPassword;
+window.getReferralMe = getReferralMe;
 window.getReferralStats = getReferralStats;
 window.validateReferralCode = validateReferralCode;
 window.getNotifications = getNotifications;
@@ -983,6 +986,7 @@ window.NuraAPI = {
     signupUser,
     forgotPassword,
     resetPassword,
+    getReferralMe,
     getReferralStats,
     validateReferralCode
 };

@@ -4,6 +4,44 @@ const router = express.Router();
 const { authenticate } = require('../middleware/adminAuth');
 const db = require('../db');
 
+// GET /api/referral/me - Official Section 7 endpoint returning referralCode, referredBy, totalReferrals, totalEarned
+router.get('/me', authenticate, async (req, res) => {
+  const userId = req.user.id || req.user._id;
+  try {
+    const user = await db.findUserById(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const refCode = await db.ensureUserReferralCode(userId, user.username);
+    const stats = await db.getReferralStats(userId);
+
+    // Resolve referredBy to the referrer's username (or null if not referred)
+    let referredByUsername = null;
+    const rawReferredBy = user.referred_by || user.referredBy || null;
+    if (rawReferredBy) {
+      try {
+        const referrerUser = await db.findUserById(rawReferredBy);
+        referredByUsername = referrerUser?.username || String(rawReferredBy);
+      } catch (_) {
+        referredByUsername = String(rawReferredBy);
+      }
+    }
+
+    const totalEarned = parseFloat(stats.rewardsEarned ?? stats.referralBalance ?? user.referral_balance ?? 0) || 0;
+
+    return res.status(200).json({
+      referralCode: refCode,
+      referredBy: referredByUsername,
+      totalReferrals: parseInt(stats.totalReferrals || 0, 10),
+      totalEarned
+    });
+  } catch (err) {
+    console.error('Referral /me error:', err);
+    return res.status(500).json({ message: 'Failed to retrieve referral data' });
+  }
+});
+
 // GET /api/referrals or /api/referral - Get referral code, link, and stats for the authenticated user
 router.get('/', authenticate, async (req, res) => {
   const userId = req.user.id || req.user._id;

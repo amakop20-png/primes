@@ -242,10 +242,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     loadWalletBalanceBuyPage();
     attachEventListeners();
 
-    // Check URL parameters for tab and country
+    // Check URL parameters for tab, country, and service
     const urlParams = new URLSearchParams(window.location.search);
     const tabParam = urlParams.get('tab');
     const countryParam = urlParams.get('country');
+    const serviceParam = urlParams.get('service');
 
     try {
         await loadCountries();
@@ -254,7 +255,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     if (countryParam) {
-        await selectCountry(countryParam);
+        if (tabParam === 'products') {
+            switchBuyTab('products');
+        }
+        await selectCountry(countryParam.toLowerCase().trim(), serviceParam ? serviceParam.toLowerCase().trim() : null);
     } else if (tabParam === 'products') {
         switchBuyTab('products');
     } else {
@@ -990,9 +994,12 @@ async function loadProducts(country) {
         console.log('[STEP 2] Status: 200');
         console.log('[STEP 2] FULL PRODUCT RESPONSE:\n' + JSON.stringify(data, null, 2));
 
+        const countryLower = String(country || '').toLowerCase().trim();
         let raw = null;
         if (data?.prices && typeof data.prices === 'object') {
-            raw = data.prices[country] || data.prices[country.toLowerCase()] || data.prices;
+            raw = data.prices[country] || data.prices[countryLower] || data.prices;
+        } else if (data && typeof data === 'object' && (data[country] || data[countryLower])) {
+            raw = data[country] || data[countryLower];
         } else {
             raw = data?.products || data;
         }
@@ -1510,16 +1517,19 @@ async function openOperatorSelector(country, product, btnEl) {
     if (emptyEl) emptyEl.style.display = 'none';
     if (confirmBtn) {
         confirmBtn.disabled = true;
+        confirmBtn.onclick = confirmOperatorPurchase;
         confirmBtn.innerHTML = '<i class="ph ph-shopping-bag"></i> Select an Operator';
     }
 
     try {
-        console.log(`[STEP 3] Fetching operators for country: ${country}, product: ${product}`);
+        const countryLower = String(country || '').toLowerCase().trim();
+        const productLower = String(product || '').toLowerCase().trim();
+        console.log(`[STEP 3] Fetching operators for country: ${countryLower}, product: ${productLower}`);
         let pricesData = null;
 
         if (typeof getPrices === 'function') {
             try {
-                pricesData = await getPrices(country, product);
+                pricesData = await getPrices(countryLower, productLower);
                 console.log('[STEP 3] getPrices response:', pricesData);
             } catch (pErr) {
                 console.warn('[STEP 3] getPrices failed or returned non-200:', pErr.message);
@@ -1528,49 +1538,41 @@ async function openOperatorSelector(country, product, btnEl) {
 
         let operatorMap = null;
         if (pricesData?.prices && typeof pricesData.prices === 'object') {
-            const countryPrices = pricesData.prices[country] || pricesData.prices[country.toLowerCase()] || pricesData.prices;
-            operatorMap = countryPrices[product] || countryPrices[product.toLowerCase()] || countryPrices;
-        } else if (pricesData && typeof pricesData === 'object' && !pricesData.prices) {
-            operatorMap = pricesData[product] || pricesData;
-        }
-
-        if (!operatorMap || typeof operatorMap !== 'object' || Object.keys(operatorMap).length === 0) {
-            operatorMap = {};
-            const fullCountryObj = (typeof window !== 'undefined' && window._rawCountries && window._rawCountries[country]) ? window._rawCountries[country] : null;
-            if (fullCountryObj) {
-                Object.keys(fullCountryObj).forEach(k => {
-                    if (k.startsWith('virtual')) {
-                        operatorMap[k] = {
-                            cost: prodObj?.priceNGN || prodObj?.price || 1300,
-                            count: prodObj?.qty || 25000,
-                            rate: null
-                        };
-                    }
-                });
+            const countryPrices = pricesData.prices[country] || pricesData.prices[countryLower] || pricesData.prices;
+            if (countryPrices && typeof countryPrices === 'object') {
+                operatorMap = countryPrices[product] || countryPrices[productLower] || null;
+                if (!operatorMap) {
+                    const hasOperatorEntries = Object.values(countryPrices).some(
+                        v => v && typeof v === 'object' && (v.cost !== undefined || v.count !== undefined || v.price !== undefined)
+                    );
+                    if (hasOperatorEntries) operatorMap = countryPrices;
+                }
             }
-            if (Object.keys(operatorMap).length === 0 && prodObj) {
-                operatorMap = {
-                    'virtual34': {
-                        cost: 1300,
-                        count: 336673,
-                        rate: 15.75
-                    },
-                    'virtual4': {
-                        cost: 1400,
-                        count: 25000,
-                        rate: 19.59
-                    },
-                    'virtual2': {
-                        cost: 1300,
-                        count: 0,
-                        rate: 0
-                    }
-                };
+        } else if (pricesData && typeof pricesData === 'object') {
+            const countryNode = pricesData[country] || pricesData[countryLower] || pricesData;
+            if (countryNode && typeof countryNode === 'object') {
+                operatorMap = countryNode[product] || countryNode[productLower] || null;
+                if (!operatorMap) {
+                    const hasOperatorEntries = Object.values(countryNode).some(
+                        v => v && typeof v === 'object' && (v.cost !== undefined || v.count !== undefined || v.price !== undefined)
+                    );
+                    if (hasOperatorEntries) operatorMap = countryNode;
+                }
             }
         }
 
-        pendingOperatorPurchase.operators = operatorMap || {};
-        renderOperatorList(operatorMap);
+        // Preserve only genuine operator entries from the API response (never fabricate stock or substitute other countries' operators)
+        const cleanOperatorMap = {};
+        if (operatorMap && typeof operatorMap === 'object') {
+            Object.entries(operatorMap).forEach(([opKey, opVal]) => {
+                if (opVal && typeof opVal === 'object' && (opVal.cost !== undefined || opVal.count !== undefined || opVal.price !== undefined)) {
+                    cleanOperatorMap[opKey] = opVal;
+                }
+            });
+        }
+
+        pendingOperatorPurchase.operators = cleanOperatorMap;
+        renderOperatorList(cleanOperatorMap);
     } catch (err) {
         console.error('[STEP 3] Error loading operator list:', err);
         if (loading) loading.style.display = 'none';
@@ -1593,12 +1595,9 @@ function renderOperatorList(operatorMap) {
     if (!operatorMap || typeof operatorMap !== 'object' || Object.keys(operatorMap).length === 0) {
         if (emptyEl) emptyEl.style.display = 'block';
         if (confirmBtn) {
-            confirmBtn.disabled = false;
-            confirmBtn.innerHTML = '<i class="ph ph-shopping-bag"></i> Continue Purchase';
-            confirmBtn.onclick = () => {
-                closeOperatorModal();
-                executePurchase(pendingOperatorPurchase.country, pendingOperatorPurchase.product, null, pendingOperatorPurchase.btnEl);
-            };
+            confirmBtn.disabled = true;
+            confirmBtn.onclick = confirmOperatorPurchase;
+            confirmBtn.innerHTML = '<i class="ph ph-warning-circle"></i> No Operators Available';
         }
         return;
     }
@@ -1702,6 +1701,7 @@ function selectOperatorItem(opKey) {
     const confirmBtn = document.getElementById('operatorConfirmBtn');
     if (confirmBtn) {
         confirmBtn.disabled = false;
+        confirmBtn.onclick = confirmOperatorPurchase;
         const opData = pendingOperatorPurchase.operators[opKey];
         const costStr = (opData && opData.cost !== undefined) ? ' (₦' + Number(opData.cost).toLocaleString('en-NG') + ')' : '';
         confirmBtn.innerHTML = '<i class="ph ph-shopping-bag"></i> Confirm & Buy with ' + opKey.toUpperCase() + costStr;
@@ -1754,7 +1754,13 @@ async function executePurchase(country, product, operator = null, btnEl = null) 
     // Use selected operator's specific cost if present in pendingOperatorPurchase
     const selectedOpData = operator && pendingOperatorPurchase?.operators?.[operator];
     if (selectedOpData && selectedOpData.cost !== undefined) {
-        productPrice = parseFloat(selectedOpData.cost) || 0;
+        const rawOpCostNGN = parseFloat(selectedOpData.cost) || 0;
+        if (activeCurrency === 'USD') {
+            productPrice = rawOpCostNGN / getConversionRate();
+            convertedProductPrice = productPrice;
+        } else {
+            productPrice = rawOpCostNGN;
+        }
     } else if (activeCurrency === 'USD') {
         productPrice = prodObj?.priceUSD || 0;
         if (isNativeNGN) {
@@ -1810,6 +1816,7 @@ async function executePurchase(country, product, operator = null, btnEl = null) 
     console.log("[PURCHASE] Payload:", {
         country,
         product,
+        operator,
         currency: activeCurrency
     });
     console.log("[PURCHASE] Has auth token:", !!getAuthToken());

@@ -202,6 +202,17 @@ async function initPgTables() {
       CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
       CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
       CREATE INDEX IF NOT EXISTS idx_orders_reference ON orders(reference);
+
+      CREATE TABLE IF NOT EXISTS password_reset_tokens (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        token_hash TEXT UNIQUE NOT NULL,
+        expires_at TIMESTAMP NOT NULL,
+        used BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_password_reset_token_hash ON password_reset_tokens(token_hash);
     `);
   } catch (err) {
     console.error('Error creating PostgreSQL tables:', err.message);
@@ -213,6 +224,7 @@ const inMemory = {
   users: [],
   referrals: [],
   transactions: [],
+  passwordResetTokens: [],
   login_logs: [],
   virtual_accounts: [],
   notifications: [],
@@ -1083,19 +1095,24 @@ async function getAuthoritativeOperatorPricing(country, product, fivesimModule =
     try {
       const rawPrices = await fivesimClient.getPrices(c, p);
       // 5sim /guest/prices?country=usa&product=whatsapp returns { usa: { whatsapp: { virtual63: { cost, count, rate }, ... } } }
-      const countryNode = rawPrices?.[c] || rawPrices;
+      // Also handle { prices: { usa: { whatsapp: { ... } } } } wrapper if present
+      const priceRoot = (rawPrices?.prices && typeof rawPrices.prices === 'object') ? rawPrices.prices : rawPrices;
+      const countryNode = priceRoot?.[c] || priceRoot;
       const productNode = countryNode?.[p] || (countryNode && !countryNode[c] && typeof countryNode === 'object' ? countryNode[p] : null);
       if (productNode && typeof productNode === 'object') {
         for (const [opName, opInfo] of Object.entries(productNode)) {
           if (!opInfo || typeof opInfo !== 'object') continue;
           const rawCost = parseFloat(opInfo.cost ?? opInfo.price ?? opInfo.Price ?? 0);
           const costNGN = opInfo.costNGN ? Math.round(parseFloat(opInfo.costNGN)) : convertFn(rawCost);
+          const parsedRate = (opInfo.rate !== undefined && opInfo.rate !== null && opInfo.rate !== '')
+            ? parseFloat(opInfo.rate)
+            : null;
           operatorsMap[opName.toLowerCase()] = {
             operator: opName.toLowerCase(),
             providerCost: rawCost,
             costNGN,
             count: parseInt(opInfo.count ?? opInfo.Qty ?? 0, 10) || 0,
-            rate: parseFloat(opInfo.rate ?? 0) || 0,
+            rate: (parsedRate !== null && !isNaN(parsedRate)) ? parsedRate : null,
           };
         }
       }
@@ -2914,6 +2931,78 @@ async function getOrderStats() {
   };
 }
 
+async function createPasswordResetToken(userId, email, tokenHash, expiresAt) {
+  const expIso = new Date(expiresAt).toISOString();
+  if (pool) {
+    await pool.query(
+      `INSERT INTO password_reset_tokens (user_id, email, token_hash, expires_at, used)
+       VALUES ($1, $2, $3, $4, FALSE)`,
+      [userId, String(email || '').toLowerCase(), tokenHash, expIso]
+    );
+    return { userId, email, tokenHash, expiresAt: expIso };
+  }
+  const record = {
+    id: inMemory.passwordResetTokens.length + 1,
+    user_id: userId,
+    email: String(email || '').toLowerCase(),
+    token_hash: tokenHash,
+    expires_at: expIso,
+    used: false,
+    created_at: new Date().toISOString()
+  };
+  inMemory.passwordResetTokens.push(record);
+  return record;
+}
+
+async function findValidPasswordResetToken(tokenHash) {
+  if (!tokenHash) return null;
+  const now = new Date();
+  if (pool) {
+    const res = await pool.query(
+      `SELECT * FROM password_reset_tokens
+       WHERE token_hash = $1 AND used = FALSE AND expires_at > NOW()
+       LIMIT 1`,
+      [tokenHash]
+    );
+    return res.rows[0] || null;
+  }
+  return inMemory.passwordResetTokens.find(
+    t => t.token_hash === tokenHash && !t.used && new Date(t.expires_at) > now
+  ) || null;
+}
+
+async function markPasswordResetTokenUsed(tokenHash) {
+  if (!tokenHash) return;
+  if (pool) {
+    await pool.query(`UPDATE password_reset_tokens SET used = TRUE WHERE token_hash = $1`, [tokenHash]);
+    return;
+  }
+  const rec = inMemory.passwordResetTokens.find(t => t.token_hash === tokenHash);
+  if (rec) rec.used = true;
+}
+
+async function updateUserPassword(userId, newPasswordHash) {
+  if (!userId || !newPasswordHash) return false;
+  if (pool) {
+    const res = await pool.query(`UPDATE users SET password_hash = $1 WHERE id = $2 RETURNING id`, [newPasswordHash, userId]);
+    return res.rowCount > 0;
+  }
+  if (dbType === 'mongo' && mongoose) {
+    const User = mongoose.models.User;
+    if (User) {
+      await User.findByIdAndUpdate(userId, { password: newPasswordHash, password_hash: newPasswordHash });
+      return true;
+    }
+  }
+  const memUser = inMemory.users.find(u => String(u.id || u._id) === String(userId));
+  if (memUser) {
+    memUser.password_hash = newPasswordHash;
+    memUser.password = newPasswordHash;
+    return true;
+  }
+  return false;
+}
+
 module.exports = {
   get dbType() { return dbType; },
   TX_STATES,
@@ -2936,6 +3025,10 @@ module.exports = {
   reconcileUnknownTransactions,
   findUserByEmailOrUsername,
   findUserById,
+  createPasswordResetToken,
+  findValidPasswordResetToken,
+  markPasswordResetTokenUsed,
+  updateUserPassword,
   recordLoginLog,
   findUserByReferralCode,
   generateUniqueReferralCode,

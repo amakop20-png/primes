@@ -102,6 +102,16 @@ app.get('/api/me', (req, res) => {
   authRoutes(req, res);
 });
 
+app.post('/api/forgot-password', (req, res) => {
+  req.url = '/forgot-password';
+  authRoutes(req, res);
+});
+
+app.post('/api/reset-password', (req, res) => {
+  req.url = '/reset-password';
+  authRoutes(req, res);
+});
+
 // Active announcements public aliases
 app.get('/api/announcements/active', (req, res) => {
   req.url = '/announcements/active';

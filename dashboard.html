@@ -861,22 +861,39 @@
               </button>
             </div>
             <div class="wfin-balance-block">
-              <div class="wfin-amount-row">
-                <div id="displayReferralBalance" class="nura-wallet-amount wfin-amount-hero">₦0.00</div>
+              <div class="wfin-amount-row" style="display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                <div id="displayReferralBalance" class="nura-wallet-amount wfin-amount-hero">₦0</div>
+                <div style="display:flex; align-items:center; gap:10px; font-size:12.5px; color:rgba(255,255,255,0.9); font-weight:600;">
+                  <span style="background:rgba(255,255,255,0.16); padding:4px 10px; border-radius:999px;">
+                    <i class="ph ph-users"></i> <span id="displayTotalReferrals">0</span> Referrals
+                  </span>
+                </div>
               </div>
-              <div class="wfin-secondary-row">
-                <span class="wfin-sub-note">Earn 10% instant bonus on referee recharges</span>
+              <div class="wfin-secondary-row" style="display:flex; flex-direction:column; gap:3px; margin-top:4px;">
+                <span class="wfin-sub-note">Earn ₦200 for every friend who signs up using your referral code. Your code never expires and can be used by multiple people.</span>
+                <span id="displayReferredBy" class="wfin-sub-note" style="font-size:11.5px; opacity:0.86;">Referred by: —</span>
+                <span id="referralStatusMsg" class="wfin-sub-note" style="font-size:11.5px; color:#fde68a; display:none;"></span>
               </div>
             </div>
-            <div class="wfin-referral-bar">
+            <div class="wfin-referral-bar" style="flex-wrap:wrap; gap:8px;">
               <div class="wfin-ref-code-wrap" title="Your authenticated NuraXQ referral code">
                 <span class="wfin-ref-tag">CODE</span>
                 <span id="displayReferralCode" class="wfin-ref-code">—</span>
               </div>
-              <button type="button" id="btnCopyReferral" class="wfin-btn-copy btn-copy-ref-badge" onclick="copyReferralCode()" title="Copy referral link">
-                <i class="ph ph-copy" id="copyRefIcon"></i>
-                <span id="copyRefBtnText">Copy Link</span>
-              </button>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <button type="button" id="btnCopyReferral" class="wfin-btn-copy btn-copy-ref-badge" onclick="copyReferralCode()" title="Copy referral code">
+                  <i class="ph ph-copy" id="copyRefIcon"></i>
+                  <span id="copyRefBtnText">Copy Code</span>
+                </button>
+                <button type="button" id="btnShareReferral" class="wfin-btn-copy" onclick="shareReferralNative()" title="Share referral code" style="background:rgba(255,255,255,0.18); color:#fff; border:1px solid rgba(255,255,255,0.28);">
+                  <i class="ph ph-share-network"></i>
+                  <span>Share</span>
+                </button>
+                <button type="button" id="btnShareWhatsApp" class="wfin-btn-copy" onclick="shareReferralWhatsApp()" title="Share on WhatsApp" style="background:rgba(37,211,102,0.25); color:#fff; border:1px solid rgba(37,211,102,0.45);">
+                  <i class="ph ph-whatsapp-logo"></i>
+                  <span>WhatsApp</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -258,6 +258,11 @@ router.get('/prices', async (req, res) => {
         };
       }
       return res.status(200).json({
+        prices: {
+          [country]: {
+            [product]: formattedOps,
+          },
+        },
         [country]: {
           [product]: formattedOps,
         },
@@ -277,7 +282,7 @@ router.get('/prices', async (req, res) => {
       return res.status(503).json({ success: false, error: 'Pricing service unavailable.' });
     }
     const raw = await fivesim.getPrices(country, null);
-    const countryData = raw?.[country] || raw || {};
+    const countryData = raw?.prices?.[country] || raw?.[country] || raw || {};
     const convertedCountry = {};
 
     for (const [svcName, opsObj] of Object.entries(countryData)) {
@@ -297,7 +302,10 @@ router.get('/prices', async (req, res) => {
       }
     }
 
-    return res.status(200).json({ [country]: convertedCountry });
+    return res.status(200).json({
+      prices: { [country]: convertedCountry },
+      [country]: convertedCountry,
+    });
   } catch (err) {
     console.error('[Prices] Error fetching operator prices:', err.message);
     return res.status(500).json({ success: false, error: 'Failed to retrieve authoritative pricing.' });
@@ -686,6 +694,7 @@ router.post('/buy/activation', authenticate, async (req, res) => {
         country: targetCountry,
         product: targetProduct,
         price: authoritativePriceNGN,
+        amount: authoritativePriceNGN,
         newBalance: reservation.balance,
         balance: reservation.balance,
         transaction: finalized.transaction,

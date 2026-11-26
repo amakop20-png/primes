@@ -1120,6 +1120,7 @@ async function loadTransactions(page = 1, currency) {
    DASHBOARD USER INFO
 ══════════════════════════════════════════ */
 const PRODUCTION_REGISTER_BASE_URL = 'https://nuraxq.com/register';
+let currentReferralData = null;
 
 function isPlaceholderReferralCode(code) {
     if (!code) return true;
@@ -1128,16 +1129,9 @@ function isPlaceholderReferralCode(code) {
 }
 
 function getReferralCode() {
-    const session = typeof getSession === 'function' ? getSession() : null;
-    if (session) {
-        const candidate = session.referralCode || session.referral_code || session.refCode || '';
-        if (candidate && !isPlaceholderReferralCode(candidate)) {
-            return String(candidate).trim();
-        }
-    }
-    const stored = localStorage.getItem('primes_referral_code');
-    if (stored && !isPlaceholderReferralCode(stored)) {
-        return String(stored).trim();
+    const apiCode = currentReferralData?.referralCode || '';
+    if (apiCode && !isPlaceholderReferralCode(apiCode)) {
+        return String(apiCode).trim();
     }
     return '';
 }
@@ -1150,37 +1144,80 @@ function getReferralLink(explicitCode) {
     return `${PRODUCTION_REGISTER_BASE_URL}?ref=${encodeURIComponent(code)}`;
 }
 
+function buildReferralShareMessage(code) {
+    const link = getReferralLink(code);
+    return `Join NuraXQ using my referral code ${code}! Register here: ${link}`;
+}
+
 function copyReferralCode() {
     const code = getReferralCode();
-    const link = getReferralLink(code);
     const btnText = document.getElementById('copyRefBtnText');
     const icon = document.getElementById('copyRefIcon');
 
-    if (!code || !link) {
-        showToast('Authenticated referral code is not yet loaded. Please refresh or sign in again.', 'error');
+    if (!code) {
+        showToast('Referral code is not loaded yet. Please refresh to fetch from server.', 'error');
         return;
     }
 
     const handleSuccess = () => {
         if (btnText) btnText.textContent = 'Copied!';
         if (icon) icon.className = 'ph ph-check';
-        showToast('Referral link copied: ' + link, 'success');
+        showToast('Referral code copied: ' + code, 'success');
         setTimeout(() => {
-            if (btnText) btnText.textContent = 'Copy Link';
+            if (btnText) btnText.textContent = 'Copy Code';
             if (icon) icon.className = 'ph ph-copy';
         }, 2200);
     };
 
     if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(link).then(handleSuccess).catch(() => {
-            fallbackClipboardCopy(link, handleSuccess);
+        navigator.clipboard.writeText(code).then(handleSuccess).catch(() => {
+            fallbackClipboardCopy(code, handleSuccess, 'Referral code copied');
         });
     } else {
-        fallbackClipboardCopy(link, handleSuccess);
+        fallbackClipboardCopy(code, handleSuccess, 'Referral code copied');
     }
 }
+
+async function shareReferralNative() {
+    const code = getReferralCode();
+    if (!code) {
+        showToast('Referral code is not loaded yet. Please refresh first.', 'error');
+        return;
+    }
+    const link = getReferralLink(code);
+    const shareText = `Sign up on NuraXQ using my referral code: ${code}`;
+
+    if (navigator.share) {
+        try {
+            await navigator.share({
+                title: 'NuraXQ Referral Code',
+                text: shareText,
+                url: link
+            });
+            return;
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+        }
+    }
+    // Fallback when Web Share API is unavailable on desktop browsers
+    copyReferralCode();
+}
+
+function shareReferralWhatsApp() {
+    const code = getReferralCode();
+    if (!code) {
+        showToast('Referral code is not loaded yet. Please refresh first.', 'error');
+        return;
+    }
+    const message = buildReferralShareMessage(code);
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+}
+
 window.copyReferralLink = copyReferralCode;
 window.getReferralLink = getReferralLink;
+window.shareReferralNative = shareReferralNative;
+window.shareReferralWhatsApp = shareReferralWhatsApp;
 
 function fallbackClipboardCopy(text, cb, label = 'Copied') {
     try {
@@ -1460,21 +1497,7 @@ function renderUserInfo() {
         if (displayEmail) el.textContent = displayEmail;
     });
 
-    // Populate authoritative referral code
-    const refCode = getReferralCode();
-    const refCodeEl = document.getElementById('displayReferralCode');
-    const copyBtnEl = document.getElementById('btnCopyReferral');
-    if (refCodeEl) {
-        refCodeEl.textContent = refCode || '—';
-        if (refCode) {
-            const refLink = getReferralLink(refCode);
-            refCodeEl.title = refLink;
-            refCodeEl.setAttribute('data-referral-link', refLink);
-            if (copyBtnEl) copyBtnEl.setAttribute('data-referral-link', refLink);
-        }
-    }
-    
-    // Load referral balance & virtual numbers stats
+    // Load live referral stats from GET /api/referral/me & virtual numbers stats
     loadReferralBalance();
     updateVirtualNumbersStats();
     syncUserOrdersFromBackend();
@@ -1483,107 +1506,106 @@ function renderUserInfo() {
 async function loadReferralBalance() {
     const el = document.getElementById('displayReferralBalance');
     const refCodeEl = document.getElementById('displayReferralCode');
+    const totalRefEl = document.getElementById('displayTotalReferrals');
+    const referredByEl = document.getElementById('displayReferredBy');
+    const statusMsgEl = document.getElementById('referralStatusMsg');
     const copyBtnEl = document.getElementById('btnCopyReferral');
+    const shareBtnEl = document.getElementById('btnShareReferral');
+    const waBtnEl = document.getElementById('btnShareWhatsApp');
     if (!el) return;
-    
+
+    const setActionButtonsDisabled = (disabled) => {
+        [copyBtnEl, shareBtnEl, waBtnEl].forEach(btn => {
+            if (btn) btn.disabled = disabled;
+        });
+    };
+
+    // Loading state
+    if (refCodeEl && !currentReferralData) refCodeEl.textContent = 'Loading…';
+    if (statusMsgEl) {
+        statusMsgEl.style.display = 'none';
+        statusMsgEl.textContent = '';
+    }
+
     try {
-        let session = typeof getSession === 'function' ? (getSession() || {}) : {};
-        let refBal = parseFloat(session?.referralBalance ?? session?.referral_balance) || 0;
-        let refCode = getReferralCode();
-
         const token = typeof getAuthToken === 'function' ? getAuthToken() : localStorage.getItem('primes_token');
-        if (token) {
-            try {
-                let refData = null;
-                if (typeof getReferralStats === 'function') {
-                    refData = await getReferralStats();
-                } else if (typeof apiRequest === 'function') {
-                    refData = await apiRequest('/api/referrals', { method: 'GET', suppressAuthRedirect: true, silent: true });
-                }
-
-                if (refData && typeof refData === 'object') {
-                    const backendCode = refData.referralCode || refData.referral_code || refData.data?.referralCode || refData.data?.referral_code;
-                    if (backendCode && !isPlaceholderReferralCode(backendCode)) {
-                        refCode = String(backendCode).trim();
-                        localStorage.setItem('primes_referral_code', refCode);
-                        session.referralCode = refCode;
-                        session.referral_code = refCode;
-                        session.referralLink = getReferralLink(refCode);
-                    }
-                    const backendBal = refData.referralBalance ?? refData.referral_balance ?? refData.data?.referralBalance;
-                    if (backendBal !== undefined && backendBal !== null && !isNaN(parseFloat(backendBal))) {
-                        refBal = parseFloat(backendBal);
-                        session.referralBalance = refBal;
-                    }
-                    if (typeof setSession === 'function') {
-                        setSession(session);
-                    }
-                }
-            } catch (_) {
-                // Fallback to /api/me if /api/referrals was unreachable
-                try {
-                    if (!refCode && typeof apiRequest === 'function') {
-                        const meRes = await apiRequest('/api/me', { method: 'GET', suppressAuthRedirect: true, silent: true });
-                        const meUser = meRes?.user || meRes?.data || meRes;
-                        const meCode = meUser?.referralCode || meUser?.referral_code;
-                        if (meCode && !isPlaceholderReferralCode(meCode)) {
-                            refCode = String(meCode).trim();
-                            localStorage.setItem('primes_referral_code', refCode);
-                            session.referralCode = refCode;
-                            session.referral_code = refCode;
-                            session.referralLink = getReferralLink(refCode);
-                            if (meUser?.referralBalance !== undefined) {
-                                refBal = parseFloat(meUser.referralBalance) || 0;
-                                session.referralBalance = refBal;
-                            }
-                            if (typeof setSession === 'function') {
-                                setSession(session);
-                            }
-                        }
-                    }
-                } catch (_e) {}
-            }
+        if (!token) {
+            currentReferralData = null;
+            if (refCodeEl) refCodeEl.textContent = '—';
+            if (totalRefEl) totalRefEl.textContent = '0';
+            if (referredByEl) referredByEl.textContent = 'Referred by: —';
+            setActionButtonsDisabled(true);
+            return;
         }
+
+        const refData = typeof getReferralMe === 'function'
+            ? await getReferralMe()
+            : await apiRequest('/api/referral/me', { method: 'GET' });
+
+        if (!refData || typeof refData !== 'object') {
+            throw new Error('Unexpected referral response from server.');
+        }
+
+        const refCode = (refData.referralCode && !isPlaceholderReferralCode(refData.referralCode))
+            ? String(refData.referralCode).trim()
+            : '';
+        const referredBy = (refData.referredBy !== undefined && refData.referredBy !== null && String(refData.referredBy).trim() !== '')
+            ? String(refData.referredBy).trim()
+            : null;
+        const totalReferrals = Number.isFinite(Number(refData.totalReferrals)) ? Number(refData.totalReferrals) : 0;
+        const totalEarned = Number.isFinite(Number(refData.totalEarned)) ? Number(refData.totalEarned) : 0;
+
+        currentReferralData = {
+            referralCode: refCode,
+            referredBy,
+            totalReferrals,
+            totalEarned
+        };
 
         if (refCodeEl) {
-            if (refCode && !isPlaceholderReferralCode(refCode)) {
-                const refLink = getReferralLink(refCode);
+            if (refCode) {
                 refCodeEl.textContent = refCode;
-                refCodeEl.title = refLink;
-                refCodeEl.setAttribute('data-referral-link', refLink);
-                if (copyBtnEl) {
-                    copyBtnEl.setAttribute('data-referral-link', refLink);
-                    copyBtnEl.title = refLink;
-                }
+                refCodeEl.title = 'Click to copy referral code: ' + refCode;
+                setActionButtonsDisabled(false);
             } else {
                 refCodeEl.textContent = 'Unavailable';
-                refCodeEl.removeAttribute('data-referral-link');
+                setActionButtonsDisabled(true);
             }
         }
 
-        const curr   = getCurrency();
-        const isUSD  = curr === 'USD';
-        const rate   = typeof getExchangeRate === 'function' ? getExchangeRate() : 1500;
+        if (totalRefEl) {
+            totalRefEl.textContent = totalReferrals.toLocaleString('en-NG');
+        }
+
+        if (referredByEl) {
+            referredByEl.textContent = referredBy
+                ? `Referred by: @${referredBy}`
+                : 'Not referred by anyone';
+        }
 
         if (isBalanceHidden()) {
             el.textContent = BALANCE_MASK;
             el.classList.add('balance-masked');
         } else {
             el.classList.remove('balance-masked');
-            if (isUSD) {
-                const usdVal = refBal / rate;
-                el.textContent = '$' + usdVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            } else {
-                el.textContent = '₦' + refBal.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            }
+            el.textContent = '₦' + totalEarned.toLocaleString('en-NG', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
         }
     } catch (err) {
+        currentReferralData = null;
+        setActionButtonsDisabled(true);
+        if (refCodeEl) refCodeEl.textContent = 'Unavailable';
+        if (totalRefEl) totalRefEl.textContent = '—';
+        if (referredByEl) referredByEl.textContent = 'Referred by: —';
+        if (statusMsgEl) {
+            statusMsgEl.textContent = err?.message || 'Unable to load referral information from server.';
+            statusMsgEl.style.display = 'inline';
+        }
         if (isBalanceHidden()) {
             el.textContent = BALANCE_MASK;
             el.classList.add('balance-masked');
         } else {
             el.classList.remove('balance-masked');
-            el.textContent = getCurrency() === 'USD' ? '$0.00' : '₦0.00';
+            el.textContent = '₦0';
         }
     }
 }
@@ -1979,7 +2001,7 @@ async function handleAddFunds() {
 ══════════════════════════════════════════ */
 function initReferralCopy() {
     const copyBtn = document.getElementById('btnCopyReferral');
-    if (copyBtn && !copyBtn._copyWired) {
+    if (copyBtn && !copyBtn._copyWired && !copyBtn.getAttribute('onclick')) {
         copyBtn.addEventListener('click', (e) => {
             e.preventDefault();
             copyReferralCode();

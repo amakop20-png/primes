@@ -168,6 +168,12 @@ function initForm() {
         if (refInput) {
             refInput.addEventListener("input", () => {
                 const val = refInput.value.trim();
+                const refErrEl = document.getElementById("referral-error");
+                if (refErrEl) {
+                    refErrEl.style.display = "none";
+                    refErrEl.textContent = "";
+                }
+                refInput.style.borderColor = "";
                 if (val) sessionStorage.setItem("nuraxq_referral_code", val);
                 else sessionStorage.removeItem("nuraxq_referral_code");
             });
@@ -294,24 +300,25 @@ function initForm() {
         // ==============================
 
         try {
-
-            const result = await signupUser({
+            const signupPayload = {
                 username,
                 email,
                 password,
                 firstName,
                 lastName,
-                phoneNumber,
-                phone: phoneNumber,
-                referral_code: referralCode,
-                referralCode: referralCode,
-                ref: referralCode
-            });
+                phoneNumber
+            };
+            if (referralCode) {
+                signupPayload.referralCode = referralCode.toUpperCase();
+            }
 
-            showToast(
-                result.message || "Account created successfully!",
-                "success"
-            );
+            const result = await signupUser(signupPayload);
+
+            const ownRefCode = result.referralCode || result.user?.referralCode || '';
+            const successToastMsg = ownRefCode
+                ? `${result.message || "Registration successful"} Your referral code: ${ownRefCode}`
+                : (result.message || "Account created successfully!");
+            showToast(successToastMsg, "success");
 
             // If token returned on signup, store it and route to dashboard with announcement popup
             const token = result.accessToken || result.token || result.access_token || result.data?.token || result.data?.accessToken;
@@ -369,9 +376,23 @@ function initForm() {
 
             console.error("Signup error:", error);
 
+            const errMsg = error.message || "Something went wrong. Please try again.";
+            if (/referral/i.test(errMsg)) {
+                const refInput = document.getElementById("referral_code");
+                const refErrEl = document.getElementById("referral-error");
+                if (refErrEl) {
+                    refErrEl.textContent = errMsg + " Clear the referral field to sign up without a code.";
+                    refErrEl.style.display = "block";
+                }
+                if (refInput) {
+                    refInput.style.borderColor = "#ff355b";
+                    refInput.focus();
+                }
+            }
+
             // apiRequest() already produces a clean, user-friendly
             // message for every status code it knows about.
-            showToast(error.message || "Something went wrong. Please try again.", "error");
+            showToast(errMsg, "error");
 
         } finally {
 

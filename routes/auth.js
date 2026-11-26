@@ -113,9 +113,9 @@ router.post(['/signup', '/register'], async (req, res) => {
     }
 
     // Record the referral relationship if a referrer was found
-    // Preserve the existing signup-triggered ₦100 reward model; never trust frontend-supplied reward amounts
+    // Section 7: Referrer receives ₦200 in their wallet when a new user registers with their code; never trust frontend-supplied reward amounts
     if (referredBy && newUser) {
-      const DEFAULT_SIGNUP_REWARD = 100;
+      const DEFAULT_SIGNUP_REWARD = 200;
       const rawEnvReward = process.env.REFERRAL_SIGNUP_REWARD;
       const parsedEnvReward = rawEnvReward !== undefined && rawEnvReward !== '' ? parseFloat(rawEnvReward) : NaN;
       const signupReward = (!isNaN(parsedEnvReward) && parsedEnvReward >= 0) ? parsedEnvReward : DEFAULT_SIGNUP_REWARD;
@@ -165,6 +165,7 @@ router.post(['/signup', '/register'], async (req, res) => {
       success: true,
       message: 'Registration successful',
       userId: newUser.id,
+      referralCode: finalRefCode,
       user: safeUser,
       accessToken: token,
       token
@@ -275,6 +276,93 @@ router.get('/me', authenticate, async (req, res) => {
   } catch (err) {
     console.error('Customer /me error:', err);
     return res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// POST /api/forgot-password or /api/auth/forgot-password (Section 3.3)
+router.post('/forgot-password', async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const genericMessage = 'If an account exists with this email, a password reset link has been sent.';
+
+  if (!email) {
+    return res.status(400).json({ message: 'Email address is required.' });
+  }
+
+  try {
+    const user = await db.findUserByEmailOrUsername(email);
+    if (user) {
+      const crypto = require('crypto');
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+      const expiresAt = Date.now() + 60 * 60 * 1000; // 1 hour (Section 3.4)
+
+      await db.createPasswordResetToken(user.id || user._id, user.email || email, tokenHash, expiresAt);
+
+      const publicBaseUrl = String(process.env.PUBLIC_SITE_URL || 'https://nuraxq.com').replace(/\/+$/, '');
+      const resetLink = `${publicBaseUrl}/reset-password.html?token=${encodeURIComponent(rawToken)}`;
+
+      // Send email via Resend if RESEND_API_KEY is configured
+      if (process.env.RESEND_API_KEY) {
+        try {
+          const axios = require('axios');
+          await axios.post('https://api.resend.com/emails', {
+            from: process.env.RESEND_FROM_EMAIL || 'NuraXQ <no-reply@nuraxq.com>',
+            to: [user.email || email],
+            subject: 'Reset your NuraXQ password',
+            html: `<p>You requested a password reset for your NuraXQ account.</p><p><a href="${resetLink}">Click here to reset your password</a></p><p>This link expires in 1 hour. If you did not request this, you can safely ignore this email.</p>`
+          }, {
+            headers: {
+              Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+              'Content-Type': 'application/json'
+            },
+            timeout: 10000
+          });
+        } catch (emailErr) {
+          console.error('[Forgot Password] Resend email delivery failed:', emailErr.message);
+        }
+      }
+    }
+
+    // Always return 200 with the exact same message to prevent account enumeration
+    return res.status(200).json({ message: genericMessage });
+  } catch (err) {
+    console.error('Forgot password error:', err);
+    return res.status(200).json({ message: genericMessage });
+  }
+});
+
+// POST /api/reset-password or /api/auth/reset-password (Section 3.4)
+router.post('/reset-password', async (req, res) => {
+  const rawToken = String(req.body?.token || '').trim();
+  const newPassword = String(req.body?.password || req.body?.newPassword || '');
+
+  if (!rawToken) {
+    return res.status(400).json({ message: 'Reset token is required.' });
+  }
+  if (!newPassword || newPassword.length < 8) {
+    return res.status(400).json({ message: 'Password must be at least 8 characters long.' });
+  }
+
+  try {
+    const crypto = require('crypto');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const tokenRecord = await db.findValidPasswordResetToken(tokenHash);
+
+    if (!tokenRecord) {
+      return res.status(400).json({ message: 'Invalid or expired password reset token' });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    const updated = await db.updateUserPassword(tokenRecord.user_id, passwordHash);
+    if (!updated) {
+      return res.status(400).json({ message: 'Invalid or expired password reset token' });
+    }
+
+    await db.markPasswordResetTokenUsed(tokenHash);
+    return res.status(200).json({ message: 'Password reset successful' });
+  } catch (err) {
+    console.error('Reset password error:', err);
+    return res.status(500).json({ message: 'Failed to reset password. Please try again.' });
   }
 });
 
