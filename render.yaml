@@ -101,6 +101,8 @@ services:
         value: 10000
       - key: API_BASE_URL
         sync: false
+      - key: PUBLIC_SITE_URL
+        value: https://nuraxq.com
       - key: ALLOWED_ORIGINS
         value: https://www.nuraxq.com,https://nuraxq.com,https://api.nuraxq.com,https://nuraxq-frontend.onrender.com
       - key: DATABASE_URL
@@ -123,3 +125,5 @@ services:
         sync: false
       - key: RESEND_API_KEY
         sync: false
+      - key: RESEND_FROM_EMAIL
+        value: NuraXQ <no-reply@nuraxq.com>

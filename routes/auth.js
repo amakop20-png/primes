@@ -319,10 +319,27 @@ router.get('/me', authenticate, async (req, res) => {
   }
 });
 
+// Resolve canonical NuraXQ public site URL (never allow deprecated NuraSMS domain)
+function resolvePublicSiteUrl() {
+  const raw = String(process.env.PUBLIC_SITE_URL || process.env.FRONTEND_URL || 'https://nuraxq.com').trim();
+  if (!raw || /nurasms\.com/i.test(raw)) {
+    return 'https://nuraxq.com';
+  }
+  return raw.replace(/\/+$/, '');
+}
+
+function resolveResendFromEmail() {
+  const raw = String(process.env.RESEND_FROM_EMAIL || '').trim();
+  if (!raw || /nura\s*sms/i.test(raw)) {
+    return 'NuraXQ <no-reply@nuraxq.com>';
+  }
+  return raw;
+}
+
 // POST /api/forgot-password or /api/auth/forgot-password (Section 3.3)
 router.post('/forgot-password', async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
-  const genericMessage = 'If an account exists with this email, a password reset link has been sent.';
+  const genericMessage = 'A password reset link has been sent to your email address. Please check your inbox and follow the link to reset your password.';
 
   if (!email) {
     return res.status(400).json({ message: 'Email address is required.' });
@@ -338,7 +355,7 @@ router.post('/forgot-password', async (req, res) => {
 
       await db.createPasswordResetToken(user.id || user._id, user.email || email, tokenHash, expiresAt);
 
-      const publicBaseUrl = String(process.env.PUBLIC_SITE_URL || 'https://nuraxq.com').replace(/\/+$/, '');
+      const publicBaseUrl = resolvePublicSiteUrl();
       const resetLink = `${publicBaseUrl}/reset-password.html?token=${encodeURIComponent(rawToken)}`;
 
       // Send email via Resend if RESEND_API_KEY is configured
@@ -346,10 +363,21 @@ router.post('/forgot-password', async (req, res) => {
         try {
           const axios = require('axios');
           await axios.post('https://api.resend.com/emails', {
-            from: process.env.RESEND_FROM_EMAIL || 'NuraXQ <no-reply@nuraxq.com>',
+            from: resolveResendFromEmail(),
             to: [user.email || email],
-            subject: 'Reset your NuraXQ password',
-            html: `<p>You requested a password reset for your NuraXQ account.</p><p><a href="${resetLink}">Click here to reset your password</a></p><p>This link expires in 1 hour. If you did not request this, you can safely ignore this email.</p>`
+            subject: 'NuraXQ Password Reset',
+            text: `NuraXQ Password Reset\n\nA password reset link has been sent to your email address. Please check your inbox and follow the link to reset your password.\n\nReset your password: ${resetLink}\n\nThis link expires in 1 hour. If you did not request this, you can safely ignore this email.`,
+            html: `
+              <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; color: #10141F;">
+                <h2 style="color: #6B21A8; margin-bottom: 12px;">NuraXQ Password Reset</h2>
+                <p>A password reset link has been sent to your email address. Please check your inbox and follow the link to reset your password.</p>
+                <p style="margin: 24px 0;">
+                  <a href="${resetLink}" style="display: inline-block; padding: 12px 24px; background-color: #6B21A8; color: #FFFFFF; text-decoration: none; border-radius: 8px; font-weight: 600;">Reset NuraXQ Password</a>
+                </p>
+                <p style="font-size: 13px; color: #5C6272;">If the button does not work, copy and paste this link into your browser:<br><a href="${resetLink}">${resetLink}</a></p>
+                <p style="font-size: 12px; color: #6B7280; margin-top: 20px;">This link expires in 1 hour. If you did not request a password reset for your NuraXQ account, you can safely ignore this email.</p>
+              </div>
+            `
           }, {
             headers: {
               Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
