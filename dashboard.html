@@ -754,6 +754,26 @@
       <a href="login.html" class="logout" onclick="logout(); return false;">
         <span><i class="ph ph-sign-out"></i> Logout</span>
       </a>
+
+      <!-- Group: JOIN OUR COMMUNITY -->
+      <div class="sidebar-nav-group-label">JOIN OUR COMMUNITY</div>
+      <a href="https://t.me/nuraxq" target="_blank" rel="noopener noreferrer" class="sidebar-community-link sidebar-community-telegram" aria-label="Join NuraXQ Telegram Community">
+        <span>
+          <svg class="sidebar-community-icon sidebar-icon-telegram" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path fill="currentColor" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69.01-.03.01-.14-.07-.2-.08-.06-.19-.04-.27-.02-.12.02-1.96 1.25-5.54 3.69-.52.36-1 .53-1.42.52-.47-.01-1.37-.26-2.03-.48-.82-.27-1.47-.42-1.42-.88.03-.24.37-.49 1.02-.75 3.98-1.73 6.64-2.87 7.97-3.43 3.79-1.58 4.58-1.85 5.1-1.86.11 0 .37.03.54.17.14.12.18.28.2.45-.01.07.01.24 0 .38z"/>
+          </svg>
+          Telegram Community
+        </span>
+      </a>
+      <a href="#" class="sidebar-community-link sidebar-community-whatsapp is-pending" data-community-channel="whatsapp" aria-label="Join NuraXQ WhatsApp Community" aria-disabled="true" title="Official WhatsApp Community link coming soon" onclick="if (this.getAttribute('href') === '#') { event.preventDefault(); return false; }">
+        <span>
+          <svg class="sidebar-community-icon sidebar-icon-whatsapp" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path fill="currentColor" d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm5.79 14.01c-.24.68-1.41 1.3-1.95 1.38-.5.08-1.13.11-1.83-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.18-4.94-4.38-.14-.2-1.18-1.57-1.18-3 0-1.43.75-2.13 1.01-2.42.27-.29.58-.36.77-.36.19 0 .39.01.56.01.18.01.42-.07.66.5.24.58.83 2.02.9 2.17.07.15.12.32.02.52-.1.2-.15.32-.29.49-.15.17-.31.38-.44.51-.15.15-.3.31-.13.6.17.29.76 1.25 1.63 2.03 1.12 1 2.07 1.31 2.36 1.46.29.15.46.12.63-.07.17-.2.73-.85.92-1.14.19-.29.39-.24.66-.15.27.1 1.7.8 1.99.95.29.15.49.22.56.34.07.12.07.7-.17 1.38z"/>
+          </svg>
+          WhatsApp Community
+        </span>
+      </a>
+
       <div class="mode-tag" id="sidebarModeTag" onclick="toggleDark()" title="Toggle Light/Dark Theme">
         <div class="mode-dot">
           <i class="ph ph-moon"></i>
@@ -851,45 +871,55 @@
         <div class="nura-ref-referral-card activities-card referral-card wfin-referral-card">
           <div class="nura-wallet-facet-bg"></div>
           <div class="wfin-referral-content">
+            <!-- Row 1: Header & Referrals Count -->
             <div class="wfin-header-row">
               <div class="wfin-brand-meta">
                 <i class="ph ph-gift" style="font-size: 18px; color: #fff;"></i>
-                <span class="wfin-label-title" style="color:rgba(255,255,255,0.88);">Rewards Program</span>
+                <span class="wfin-label-title" style="color:rgba(255,255,255,0.92);">Rewards Program</span>
               </div>
-              <button type="button" onclick="loadReferralBalance()" class="nura-wallet-refresh-btn" style="background:rgba(255,255,255,0.18); border:1px solid rgba(255,255,255,0.25); color:#fff; cursor:pointer;" title="Refresh rewards">
-                <i class="ph ph-arrows-clockwise"></i>
-              </button>
+              <div class="wfin-ref-header-right">
+                <span class="wfin-ref-count-pill" title="Total successful referrals">
+                  <i class="ph ph-users"></i>
+                  <span id="displayTotalReferrals">0</span>
+                  <span>Referrals</span>
+                </span>
+                <button type="button" onclick="loadReferralBalance()" class="nura-wallet-refresh-btn" title="Refresh rewards" aria-label="Refresh referral rewards">
+                  <i class="ph ph-arrows-clockwise"></i>
+                </button>
+              </div>
             </div>
+
+            <!-- Row 2: Earnings Hero & Reward Details -->
             <div class="wfin-balance-block">
-              <div class="wfin-amount-row" style="display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+              <div class="wfin-amount-row">
                 <div id="displayReferralBalance" class="nura-wallet-amount wfin-amount-hero">₦0</div>
-                <div style="display:flex; align-items:center; gap:10px; font-size:12.5px; color:rgba(255,255,255,0.9); font-weight:600;">
-                  <span style="background:rgba(255,255,255,0.16); padding:4px 10px; border-radius:999px;">
-                    <i class="ph ph-users"></i> <span id="displayTotalReferrals">0</span> Referrals
-                  </span>
-                </div>
+                <span class="wfin-ref-earned-label">Total Earned</span>
               </div>
-              <div class="wfin-secondary-row" style="display:flex; flex-direction:column; gap:3px; margin-top:4px;">
-                <span class="wfin-sub-note">Earn ₦200 for every friend who signs up using your referral code. Your code never expires and can be used by multiple people.</span>
-                <span id="displayReferredBy" class="wfin-sub-note" style="font-size:11.5px; opacity:0.86;">Referred by: —</span>
-                <span id="referralStatusMsg" class="wfin-sub-note" style="font-size:11.5px; color:#fde68a; display:none;"></span>
+              <div class="wfin-secondary-row">
+                <span class="wfin-sub-note">Earn <strong>₦200</strong> for every friend who signs up with your code — unlimited uses, never expires.</span>
+                <span id="displayReferredBy" class="wfin-ref-meta-line">Referred by: —</span>
+                <span id="referralStatusMsg" class="wfin-ref-status-msg" style="display:none;"></span>
               </div>
             </div>
-            <div class="wfin-referral-bar" style="flex-wrap:wrap; gap:8px;">
-              <div class="wfin-ref-code-wrap" title="Your authenticated NuraXQ referral code">
-                <span class="wfin-ref-tag">CODE</span>
-                <span id="displayReferralCode" class="wfin-ref-code">—</span>
-              </div>
-              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+
+            <!-- Row 3: Prominent Referral Code + Copy & Share Actions -->
+            <div class="wfin-ref-footer">
+              <div class="wfin-referral-bar">
+                <div class="wfin-ref-code-wrap" title="Your authenticated NuraXQ referral code">
+                  <span class="wfin-ref-tag">CODE</span>
+                  <span id="displayReferralCode" class="wfin-ref-code">—</span>
+                </div>
                 <button type="button" id="btnCopyReferral" class="wfin-btn-copy btn-copy-ref-badge" onclick="copyReferralCode()" title="Copy referral code">
                   <i class="ph ph-copy" id="copyRefIcon"></i>
                   <span id="copyRefBtnText">Copy Code</span>
                 </button>
-                <button type="button" id="btnShareReferral" class="wfin-btn-copy" onclick="shareReferralNative()" title="Share referral code" style="background:rgba(255,255,255,0.18); color:#fff; border:1px solid rgba(255,255,255,0.28);">
+              </div>
+              <div class="wfin-ref-share-row">
+                <button type="button" id="btnShareReferral" class="wfin-btn-share" onclick="shareReferralNative()" title="Share referral code">
                   <i class="ph ph-share-network"></i>
-                  <span>Share</span>
+                  <span>Share Code</span>
                 </button>
-                <button type="button" id="btnShareWhatsApp" class="wfin-btn-copy" onclick="shareReferralWhatsApp()" title="Share on WhatsApp" style="background:rgba(37,211,102,0.25); color:#fff; border:1px solid rgba(37,211,102,0.45);">
+                <button type="button" id="btnShareWhatsApp" class="wfin-btn-whatsapp" onclick="shareReferralWhatsApp()" title="Share on WhatsApp">
                   <i class="ph ph-whatsapp-logo"></i>
                   <span>WhatsApp</span>
                 </button>
