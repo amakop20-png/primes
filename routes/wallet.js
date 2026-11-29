@@ -68,9 +68,9 @@ router.get('/balance', authenticate, handleGetWalletBalance);
 ====================================================================== */
 async function handleGetTransactions(req, res) {
   const userId = req.user.id || req.user._id;
-  const page = parseInt(req.query.page || 1, 10);
-  const limit = parseInt(req.query.limit || 20, 10);
-  const type = req.query.type || null;
+  const page = Math.max(1, parseInt(req.query.page || 1, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || 20, 10) || 20));
+  const type = req.query.type ? String(req.query.type).trim().slice(0, 40) : null;
 
   try {
     const result = await db.getUserTransactions(userId, { page, limit, type });
@@ -98,34 +98,110 @@ router.get('/transactions', authenticate, handleGetTransactions);
    POST /api/wallet/recharge
    POST /api/recharge
    POST /api/verify-payment
-   Idempotent credit tied to authenticated user ID.
+   Server-side Paystack verification + idempotent credit tied to JWT user ID.
 ====================================================================== */
+const axios = require('axios');
+
+async function verifyPaystackTransaction(reference) {
+  const paystackSecret = process.env.PAYSTACK_SECRET_KEY || '';
+  if (!paystackSecret) {
+    return { configured: false };
+  }
+
+  const response = await axios.get(
+    `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+    {
+      headers: {
+        Authorization: `Bearer ${paystackSecret}`,
+        Accept: 'application/json',
+      },
+      timeout: 12000,
+    }
+  );
+
+  const payload = response.data;
+  if (!payload || payload.status !== true || !payload.data) {
+    return { configured: true, verified: false, error: 'Payment gateway could not verify this reference.' };
+  }
+
+  const txData = payload.data;
+  if (String(txData.status || '').toLowerCase() !== 'success') {
+    return { configured: true, verified: false, error: `Payment status is "${txData.status || 'incomplete'}", not successful.` };
+  }
+
+  const verifiedAmountNGN = parseFloat(txData.amount || 0) / 100;
+  if (isNaN(verifiedAmountNGN) || verifiedAmountNGN <= 0) {
+    return { configured: true, verified: false, error: 'Verified payment amount is invalid.' };
+  }
+
+  return {
+    configured: true,
+    verified: true,
+    amountNGN: verifiedAmountNGN,
+    currency: txData.currency || 'NGN',
+    customerEmail: txData.customer?.email || null,
+  };
+}
+
 async function handleWalletRecharge(req, res) {
   const userId = req.user.id || req.user._id;
-  const { amount, reference, currency, trxref } = req.body;
-  const txRef = reference || trxref;
+  const { amount, reference, currency, trxref } = req.body || {};
+  const txRef = String(reference || trxref || '').trim();
 
   const numAmount = parseFloat(amount);
-  if (isNaN(numAmount) || numAmount <= 0) {
+  if (isNaN(numAmount) || numAmount <= 0 || numAmount > 10000000) {
     return res.status(400).json({
       success: false,
-      error: 'Deposit amount must be a positive number.'
+      error: 'Deposit amount must be a valid positive number.'
     });
   }
 
-  if (!txRef) {
+  if (!txRef || txRef.length < 4 || txRef.length > 128 || !/^[A-Za-z0-9._-]+$/.test(txRef)) {
     return res.status(400).json({
       success: false,
-      error: 'Transaction reference is required for payment verification.'
+      error: 'A valid transaction reference is required for payment verification.'
     });
   }
 
   try {
+    // Check if user wallet is suspended
+    const wallet = await db.getUserWallet(userId);
+    if (!wallet) {
+      return res.status(404).json({ success: false, error: 'User wallet not found.' });
+    }
+    if (wallet.isSuspended) {
+      return res.status(403).json({ success: false, error: 'Your account wallet is suspended.' });
+    }
+
+    // Server-side Paystack verification (NEVER trust client-supplied payment amounts in production)
+    let creditAmount = numAmount;
+    let verifiedCurrency = currency || 'NGN';
+    const verification = await verifyPaystackTransaction(txRef);
+
+    if (verification.configured) {
+      if (!verification.verified) {
+        return res.status(402).json({
+          success: false,
+          error: verification.error || 'Payment verification failed with Paystack.'
+        });
+      }
+      // Always use the authoritative amount confirmed by Paystack
+      creditAmount = verification.amountNGN;
+      verifiedCurrency = verification.currency || verifiedCurrency;
+    } else if (process.env.NODE_ENV === 'production') {
+      // Fail closed in production if PAYSTACK_SECRET_KEY is not configured
+      console.error('🚨 [SECURITY CRITICAL] PAYSTACK_SECRET_KEY is not set in production; refusing unverified wallet recharge.');
+      return res.status(503).json({
+        success: false,
+        error: 'Payment verification service is not configured. Please contact support.'
+      });
+    }
+
     const result = await db.creditUserWallet(
       userId,
-      numAmount,
+      creditAmount,
       txRef,
-      `Paystack wallet deposit (${currency || 'NGN'})`,
+      `Paystack wallet deposit (${verifiedCurrency})`,
       'deposit'
     );
 
@@ -140,7 +216,7 @@ async function handleWalletRecharge(req, res) {
     console.error('[Wallet] Error crediting wallet:', err.message);
     return res.status(500).json({
       success: false,
-      error: err.message || 'Payment processing failed.'
+      error: 'Payment processing failed.'
     });
   }
 }
@@ -834,14 +910,81 @@ async function handleGetUserOrders(req, res) {
 router.get('/orders', authenticate, handleGetUserOrders);
 router.get('/user/orders', authenticate, handleGetUserOrders);
 
+// Strict ownership check to prevent IDOR on order status, OTPs, finish, cancel, and ban
+async function verifyOrderOwnership(orderId, reqUser) {
+  const userId = String(reqUser.id || reqUser._id || '').trim();
+  const userEmail = String(reqUser.email || '').toLowerCase().trim();
+  const role = String(reqUser.role || '').toLowerCase();
+  if (role === 'admin' || role === 'superadmin' || reqUser.isAdmin === true || reqUser.is_admin === true) {
+    return true;
+  }
+
+  const cleanOrderId = String(orderId || '').trim();
+  if (!cleanOrderId) return false;
+
+  const pool = db.getPool();
+  if (pool) {
+    const orderRes = await pool.query(
+      `SELECT user_id, user_email FROM orders WHERE order_id::text = $1 OR reference = $1 LIMIT 1`,
+      [cleanOrderId]
+    );
+    if (orderRes.rows.length > 0) {
+      const row = orderRes.rows[0];
+      return (
+        (row.user_id !== null && String(row.user_id) === userId) ||
+        (row.user_email && String(row.user_email).toLowerCase() === userEmail)
+      );
+    }
+
+    const txRes = await pool.query(
+      `SELECT user_id, user_email FROM transactions WHERE activation_id::text = $1 OR reference = $1 LIMIT 1`,
+      [cleanOrderId]
+    );
+    if (txRes.rows.length > 0) {
+      const row = txRes.rows[0];
+      return (
+        (row.user_id !== null && String(row.user_id) === userId) ||
+        (row.user_email && String(row.user_email).toLowerCase() === userEmail)
+      );
+    }
+    return false;
+  }
+
+  // In-memory store check
+  const memOrder = (db.inMemory.orders || []).find(
+    o => String(o.order_id) === cleanOrderId || String(o.reference) === cleanOrderId
+  );
+  if (memOrder) {
+    return (
+      String(memOrder.user_id) === userId ||
+      (memOrder.user_email && String(memOrder.user_email).toLowerCase() === userEmail)
+    );
+  }
+  const memTx = (db.inMemory.transactions || []).find(
+    t => String(t.activation_id) === cleanOrderId || String(t.reference) === cleanOrderId
+  );
+  if (memTx) {
+    return (
+      String(memTx.user_id) === userId ||
+      (memTx.user_email && String(memTx.user_email).toLowerCase() === userEmail)
+    );
+  }
+  return false;
+}
+
 router.get('/order/:id', authenticate, async (req, res) => {
-  const orderId = req.params.id;
+  const orderId = String(req.params.id || '').trim();
   const userId = req.user.id || req.user._id;
-  if (!orderId) {
-    return res.status(400).json({ success: false, error: 'Order ID is required.' });
+  if (!orderId || !/^[A-Za-z0-9_-]{1,64}$/.test(orderId)) {
+    return res.status(400).json({ success: false, error: 'Valid Order ID is required.' });
   }
 
   try {
+    const isOwner = await verifyOrderOwnership(orderId, req.user);
+    if (!isOwner) {
+      return res.status(403).json({ success: false, error: 'Forbidden: You do not have access to this order.' });
+    }
+
     if (!fivesim) {
       return res.status(503).json({ success: false, error: 'SMS service unavailable.' });
     }
@@ -876,8 +1019,15 @@ router.get('/order/:id', authenticate, async (req, res) => {
 });
 
 router.post('/order/:id/finish', authenticate, async (req, res) => {
-  const orderId = req.params.id;
+  const orderId = String(req.params.id || '').trim();
+  if (!orderId || !/^[A-Za-z0-9_-]{1,64}$/.test(orderId)) {
+    return res.status(400).json({ success: false, error: 'Valid Order ID is required.' });
+  }
   try {
+    const isOwner = await verifyOrderOwnership(orderId, req.user);
+    if (!isOwner) {
+      return res.status(403).json({ success: false, error: 'Forbidden: You do not have access to this order.' });
+    }
     if (!fivesim) return res.status(503).json({ success: false, error: 'SMS service unavailable.' });
     const data = await fivesim.finishOrder(orderId);
 
@@ -892,10 +1042,17 @@ router.post('/order/:id/finish', authenticate, async (req, res) => {
 });
 
 router.post('/order/:id/cancel', authenticate, async (req, res) => {
-  const orderId = req.params.id;
+  const orderId = String(req.params.id || '').trim();
   const userId = req.user.id || req.user._id;
+  if (!orderId || !/^[A-Za-z0-9_-]{1,64}$/.test(orderId)) {
+    return res.status(400).json({ success: false, error: 'Valid Order ID is required.' });
+  }
 
   try {
+    const isOwner = await verifyOrderOwnership(orderId, req.user);
+    if (!isOwner) {
+      return res.status(403).json({ success: false, error: 'Forbidden: You do not have access to this order.' });
+    }
     if (!fivesim) return res.status(503).json({ success: false, error: 'SMS service unavailable.' });
     const data = await fivesim.cancelOrder(orderId);
 
@@ -932,10 +1089,17 @@ router.post('/order/:id/cancel', authenticate, async (req, res) => {
 });
 
 router.post('/order/:id/ban', authenticate, async (req, res) => {
-  const orderId = req.params.id;
+  const orderId = String(req.params.id || '').trim();
   const userId = req.user.id || req.user._id;
+  if (!orderId || !/^[A-Za-z0-9_-]{1,64}$/.test(orderId)) {
+    return res.status(400).json({ success: false, error: 'Valid Order ID is required.' });
+  }
 
   try {
+    const isOwner = await verifyOrderOwnership(orderId, req.user);
+    if (!isOwner) {
+      return res.status(403).json({ success: false, error: 'Forbidden: You do not have access to this order.' });
+    }
     if (!fivesim) return res.status(503).json({ success: false, error: 'SMS service unavailable.' });
     const data = await fivesim.banOrder(orderId);
 

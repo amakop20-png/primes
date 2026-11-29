@@ -1,29 +1,24 @@
 // routes/admin.js - Complete NuraSMS Admin API router
 const express = require('express');
 const router = express.Router();
-let bcrypt;
-try {
-  bcrypt = require('bcryptjs');
-} catch (_) {
-  try {
-    bcrypt = require('bcrypt');
-  } catch (_e) {
-    const crypto = require('crypto');
-    bcrypt = {
-      hash: async (pwd) => '$pbkdf2$' + crypto.scryptSync(pwd, 'nuraxq_salt', 32).toString('hex'),
-      compare: async (pwd, hash) => hash === ('$pbkdf2$' + crypto.scryptSync(pwd, 'nuraxq_salt', 32).toString('hex'))
-    };
-  }
-}
+const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { adminAuth, JWT_SECRET } = require('../middleware/adminAuth');
+const { timingSafeEqualString, setAuthCookie, clearAuthCookie } = require('../middleware/security');
 const db = require('../db');
 let fivesim = null;
 try {
   fivesim = require('../fivesim');
 } catch (_) {}
 
-const ADMIN_SETUP_KEY = process.env.ADMIN_SETUP_KEY || process.env.x_admin_setup_key || 'primes_admin_setup_key_2026';
+// Never fall back to a hardcoded setup key; require explicit server-side configuration.
+const ADMIN_SETUP_KEY = process.env.ADMIN_SETUP_KEY || process.env.x_admin_setup_key || '';
+
+function stripSensitiveUserFields(userObj) {
+  if (!userObj || typeof userObj !== 'object') return userObj;
+  const { password_hash, password, ...safe } = userObj;
+  return safe;
+}
 
 /* ======================================================================
    ADMIN AUTHENTICATION ENDPOINTS (Base: /api/admin/auth)
@@ -78,6 +73,21 @@ router.post('/auth/login', async (req, res) => {
       });
     }
 
+    if (user.is_suspended || user.isSuspended) {
+      await db.recordLoginLog({ userId: user.id || user._id, email: user.email, ipAddress: clientIp, userAgent, status: 'forbidden_suspended' });
+      return res.status(403).json({
+        success: false,
+        error: 'Administrator account is suspended.'
+      });
+    }
+
+    if (!JWT_SECRET) {
+      return res.status(503).json({
+        success: false,
+        error: 'Authentication service is not configured.'
+      });
+    }
+
     // Generate Admin JWT Token
     const adminId = String(user.id || user._id);
     const token = jwt.sign(
@@ -91,6 +101,7 @@ router.post('/auth/login', async (req, res) => {
       JWT_SECRET,
       { expiresIn: '7d' }
     );
+    setAuthCookie(res, token);
 
     await db.recordLoginLog({ userId: adminId, email: user.email, ipAddress: clientIp, userAgent, status: 'success' });
 
@@ -123,18 +134,18 @@ router.post('/auth/login', async (req, res) => {
 // GET /api/admin/auth/me
 router.get('/auth/me', adminAuth, async (req, res) => {
   try {
-    const user = await db.findUserById(req.admin.id);
+    const user = stripSensitiveUserFields(await db.findUserById(req.admin.id));
     const displayName = user ? ([user.firstName || user.first_name, user.lastName || user.last_name].filter(Boolean).join(' ') || user.username) : req.admin.username || 'Administrator';
     
     return res.status(200).json({
       success: true,
       data: {
+        ...(user || {}),
         id: req.admin.id,
         email: req.admin.email,
         username: req.admin.username || displayName,
         name: displayName,
-        role: req.admin.role || 'admin',
-        ...(user || {})
+        role: req.admin.role || 'admin'
       }
     });
   } catch (err) {
@@ -145,6 +156,7 @@ router.get('/auth/me', adminAuth, async (req, res) => {
 
 // POST /api/admin/auth/logout
 router.post('/auth/logout', adminAuth, (req, res) => {
+  clearAuthCookie(res);
   return res.status(200).json({
     success: true,
     message: 'Administrator session invalidated successfully.'
@@ -153,19 +165,33 @@ router.post('/auth/logout', adminAuth, (req, res) => {
 
 // POST /api/admin/auth/register (Admin creation via setup key)
 router.post('/auth/register', async (req, res) => {
-  const setupKey = req.headers['x-admin-setup-key'] || req.body.setupKey;
-  if (!setupKey || setupKey !== ADMIN_SETUP_KEY) {
+  if (!ADMIN_SETUP_KEY) {
+    return res.status(403).json({
+      success: false,
+      error: 'Administrator registration endpoint is disabled.'
+    });
+  }
+
+  const setupKey = String(req.headers['x-admin-setup-key'] || req.body?.setupKey || '');
+  if (!setupKey || !timingSafeEqualString(setupKey, ADMIN_SETUP_KEY)) {
     return res.status(403).json({
       success: false,
       error: 'Invalid or missing administrator setup key.'
     });
   }
 
-  const { email, password, username, name, firstName, lastName, role } = req.body;
+  const { email, password, username, name, firstName, lastName, role } = req.body || {};
   if (!email || !password) {
     return res.status(400).json({
       success: false,
       error: 'Email and password are required to initialize administrator.'
+    });
+  }
+
+  if (String(password).length < 8 || String(password).length > 128) {
+    return res.status(400).json({
+      success: false,
+      error: 'Administrator password must be between 8 and 128 characters long.'
     });
   }
 
@@ -298,7 +324,7 @@ router.get('/dashboard/stats', adminAuth, async (req, res) => {
       stats.transactions.totalAmount = db.inMemory.transactions.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0);
       stats.virtualAccounts.total = db.inMemory.virtualAccounts ? db.inMemory.virtualAccounts.length : 0;
       stats.virtualAccounts.active = stats.virtualAccounts.total;
-      stats.recentUsers = db.inMemory.users.slice(0, 5);
+      stats.recentUsers = db.inMemory.users.slice(0, 5).map(stripSensitiveUserFields);
       stats.recentTransactions = db.inMemory.transactions.slice(0, 5);
     }
 
@@ -320,7 +346,7 @@ router.get('/dashboard/stats', adminAuth, async (req, res) => {
 // GET /api/admin/users
 router.get('/users', adminAuth, async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page || 1, 10) || 1);
-  const limit = Math.max(1, parseInt(req.query.limit || 20, 10) || 20);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || 20, 10) || 20));
   const search = req.query.search ? String(req.query.search).trim() : null;
   const isSuspended = (req.query.isSuspended !== undefined && req.query.isSuspended !== '')
     ? (String(req.query.isSuspended).toLowerCase() === 'true' || req.query.isSuspended === true)
@@ -464,7 +490,7 @@ router.get('/users/:id', adminAuth, async (req, res) => {
     }
 
     const userData = {
-      ...user,
+      ...stripSensitiveUserFields(user),
       firstName: user.firstName || user.first_name || '',
       lastName: user.lastName || user.last_name || '',
       phoneNumber: user.phoneNumber || user.phone || '',
@@ -511,7 +537,7 @@ router.patch('/users/:id', adminAuth, async (req, res) => {
       if (email !== undefined) { memUser.email = email.toLowerCase(); }
       if (phoneNumber !== undefined) { memUser.phone = phoneNumber; memUser.phoneNumber = phoneNumber; }
       if (username !== undefined) { memUser.username = username; }
-      return res.status(200).json({ success: true, message: 'User updated successfully', data: memUser });
+      return res.status(200).json({ success: true, message: 'User updated successfully', data: stripSensitiveUserFields(memUser) });
     }
     return res.status(200).json({ success: true, message: 'No fields provided for update' });
   } catch (err) {
@@ -561,8 +587,8 @@ router.post('/users/:id/unsuspend', adminAuth, async (req, res) => {
 
 // GET /api/admin/wallets
 router.get('/wallets', adminAuth, async (req, res) => {
-  const page = parseInt(req.query.page || 1, 10);
-  const limit = parseInt(req.query.limit || 20, 10);
+  const page = Math.max(1, parseInt(req.query.page || 1, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || 20, 10) || 20));
   const isFrozen = req.query.isFrozen !== undefined && req.query.isFrozen !== ''
     ? (req.query.isFrozen === 'true' || req.query.isFrozen === true)
     : null;
@@ -719,8 +745,8 @@ router.post('/wallets/:userId/unfreeze', adminAuth, async (req, res) => {
 
 // GET /api/admin/transactions
 router.get('/transactions', adminAuth, async (req, res) => {
-  const page = parseInt(req.query.page || 1, 10);
-  const limit = parseInt(req.query.limit || 20, 10);
+  const page = Math.max(1, parseInt(req.query.page || 1, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || 20, 10) || 20));
   const type = req.query.type;
   const status = req.query.status;
   const user = req.query.user;
@@ -1165,7 +1191,7 @@ async function reconstructAndEnrichOrder(row, fivesimClient) {
 // GET /api/admin/fivesim/orders (PDF Page 6 + Phase 7 15-field specification)
 router.get('/fivesim/orders', adminAuth, async (req, res) => {
   const page = Math.max(1, parseInt(req.query.page || 1, 10) || 1);
-  const limit = Math.max(1, parseInt(req.query.limit || 20, 10) || 20);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || 20, 10) || 20));
   const filterUser = req.query.user ? String(req.query.user).trim() : null;
   const filterCountry = req.query.country ? String(req.query.country).toLowerCase().trim() : null;
   const filterProduct = req.query.product ? String(req.query.product).toLowerCase().trim() : null;
@@ -1910,9 +1936,12 @@ router.get('/referrals', adminAuth, async (req, res) => {
 
 // POST /api/admin/auth/update-credentials
 router.post('/auth/update-credentials', adminAuth, async (req, res) => {
-  const { currentPassword, newPassword, username } = req.body;
+  const { currentPassword, newPassword, username } = req.body || {};
   if (!currentPassword || !newPassword) {
     return res.status(400).json({ success: false, error: 'Current password and new password are required.' });
+  }
+  if (String(newPassword).length < 8 || String(newPassword).length > 128) {
+    return res.status(400).json({ success: false, error: 'New password must be between 8 and 128 characters long.' });
   }
 
   try {

@@ -1,0 +1,21 @@
+# Block sensitive dotfiles, Git metadata, and backend source files on static hosts (Cloudflare Pages / Netlify)
+/.env /404.html 404!
+/.env.* /404.html 404!
+/.git /404.html 404!
+/.git/* /404.html 404!
+/.vscode/* /404.html 404!
+/server.js /404.html 404!
+/server-notify.js /404.html 404!
+/db.js /404.html 404!
+/fivesim.js /404.html 404!
+/webpushr-service.js /404.html 404!
+/package.json /404.html 404!
+/package-lock.json /404.html 404!
+/render.yaml /404.html 404!
+/routes/* /404.html 404!
+/middleware/* /404.html 404!
+/scripts/* /404.html 404!
+/tests/* /404.html 404!
+/scratch/* /404.html 404!
+/dotenv-project/* /404.html 404!
+/functions/* /404.html 404!

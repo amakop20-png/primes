@@ -1,8 +1,37 @@
+# Dependencies
 node_modules/
+dotenv-project/node_modules/
+
+# Environment & Secret Files (NEVER commit real secrets)
 .env
+.env.*
+!.env.example
 *.env
 buy.env
 primes/buy.env
-primes/data/
-.DS_Store
+
+# Keys, Certificates & Backups
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.bak
+*.backup
+*.sql
+*.sqlite
+*.db
+*.dump
+
+# Logs & Source Maps
 *.log
+npm-debug.log*
+*.map
+
+# Local Data, Scratch & OS Artifacts
+primes/data/
+scratch/
+.DS_Store
+Thumbs.db
+*.lnk
+*.url

@@ -4,13 +4,43 @@ const cors = require('cors');
 const path = require('path');
 try { require('dotenv').config(); } catch (_) {}
 
+const {
+  blockSensitivePaths,
+  enforceHttpsAndHeaders,
+  corsOptions,
+  authRateLimiter,
+  signupRateLimiter,
+  walletRateLimiter,
+  apiRateLimiter,
+  sanitizeRequest,
+  secureErrorHandler,
+} = require('./middleware/security');
+const { adminAuth } = require('./middleware/adminAuth');
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Enable CORS and body parsing
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// Trust first proxy (Render / Cloudflare / Nginx) for HTTPS detection & rate limiting
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+
+// 1. Block public access to .env, .git, backend files, configs, logs, backups, and source maps
+app.use(blockSensitivePaths);
+
+// 2. Enforce HTTPS in production and apply security response headers (HSTS, CSP, XFO, etc.)
+app.use(enforceHttpsAndHeaders);
+
+// 3. Hardened CORS, bounded body parsing, and prototype-pollution sanitization
+app.use(cors(corsOptions));
+app.use(express.json({ limit: '100kb' }));
+app.use(express.urlencoded({ extended: true, limit: '100kb' }));
+app.use(sanitizeRequest);
+
+// 4. General API rate limiting & targeted brute-force / wallet protection
+app.use('/api', apiRateLimiter);
+app.use(['/api/login', '/api/auth/login', '/api/admin/auth/login', '/api/admin/auth/register', '/api/forgot-password', '/api/auth/forgot-password', '/api/reset-password', '/api/auth/reset-password'], authRateLimiter);
+app.use(['/api/signup', '/api/register', '/api/auth/signup', '/api/auth/register'], signupRateLimiter);
+app.use(['/api/buy/activation', '/api/wallet/recharge', '/api/recharge', '/api/verify-payment'], walletRateLimiter);
 
 // Dynamic public frontend configuration endpoint (Exposes only non-sensitive config)
 app.get('/config.js', (req, res) => {
@@ -39,8 +69,12 @@ app.get(['/register', '/register.html'], (req, res) => {
   res.sendFile(path.join(__dirname, 'signup.html'));
 });
 
-// Serve frontend static assets from root folder
-app.use(express.static(__dirname));
+// Serve frontend static assets from root folder (dotfiles & sensitive paths already blocked above)
+app.use(express.static(__dirname, {
+  dotfiles: 'deny',
+  etag: true,
+  lastModified: true,
+}));
 
 // Health check fallback
 app.get('/', (req, res) => {
@@ -143,21 +177,12 @@ try {
     }
   });
 
-  app.get('/api/profile', async (req, res) => {
+  app.get('/api/profile', adminAuth, async (req, res) => {
     try {
       const data = await fivesim.getBalance();
       res.json({ profile: data });
     } catch (err) {
       res.status(500).json({ error: 'Failed to fetch profile' });
-    }
-  });
-
-  app.get('/api/balance', async (req, res) => {
-    try {
-      const data = await fivesim.getBalance();
-      res.json({ balance: data });
-    } catch (err) {
-      res.status(500).json({ error: 'Failed to fetch balance' });
     }
   });
 } catch (_) {}
@@ -166,14 +191,19 @@ try {
 app.all('/api/*', (req, res) => {
   res.status(404).json({
     success: false,
-    error: `Endpoint ${req.method} ${req.originalUrl} not found.`
+    error: `Endpoint ${req.method} ${req.path} not found.`
   });
 });
 
+// Centralized secure error handler (never leaks stack traces or internal errors)
+app.use(secureErrorHandler);
+
 const HOST = '0.0.0.0';
-app.listen(PORT, HOST, () => {
-  console.log(`✅ Server running at http://${HOST}:${PORT}`);
-  console.log(`✅ Admin routes mounted at /api/admin`);
-});
+if (require.main === module) {
+  app.listen(PORT, HOST, () => {
+    console.log(`✅ Server running at http://${HOST}:${PORT}`);
+    console.log(`✅ Admin routes mounted at /api/admin`);
+  });
+}
 
 module.exports = app;

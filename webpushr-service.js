@@ -73,7 +73,7 @@ async function sendWebpushrNotification({ title, message, target_url, action_but
     return new Promise((resolve, reject) => {
         const req = https.request(WEBPUSHR_API_URL, {
             method: 'POST',
-            rejectUnauthorized: false,
+            rejectUnauthorized: true,
             headers: {
                 'webpushrKey': webpushrKey,
                 'webpushrAuthToken': String(webpushrAuthToken),

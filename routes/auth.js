@@ -1,34 +1,58 @@
 // routes/auth.js - Customer authentication router
 const express = require('express');
 const router = express.Router();
-let bcrypt;
-try {
-  bcrypt = require('bcryptjs');
-} catch (_) {
-  try {
-    bcrypt = require('bcrypt');
-  } catch (_e) {
-    const crypto = require('crypto');
-    bcrypt = {
-      hash: async (pwd) => '$pbkdf2$' + crypto.scryptSync(pwd, 'nuraxq_salt', 32).toString('hex'),
-      compare: async (pwd, hash) => hash === ('$pbkdf2$' + crypto.scryptSync(pwd, 'nuraxq_salt', 32).toString('hex'))
-    };
-  }
-}
+const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET, authenticate } = require('../middleware/adminAuth');
+const { setAuthCookie, clearAuthCookie } = require('../middleware/security');
 const db = require('../db');
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const USERNAME_REGEX = /^[a-zA-Z0-9._-]{3,40}$/;
 
 // POST /api/auth/signup, /api/auth/register, /api/signup, or /api/register
 router.post(['/signup', '/register'], async (req, res) => {
-  const { username, email, password, firstName, lastName, phoneNumber, phone, referral_code, referralCode, ref } = req.body;
-  const userPhone = phoneNumber || phone;
-  const inputRefCode = String(referral_code || referralCode || ref || '').trim();
+  const rawBody = req.body || {};
+  const username = String(rawBody.username || '').trim();
+  const email = String(rawBody.email || '').trim().toLowerCase();
+  const password = String(rawBody.password || '');
+  const firstName = String(rawBody.firstName || '').trim().slice(0, 80);
+  const lastName = String(rawBody.lastName || '').trim().slice(0, 80);
+  const userPhone = rawBody.phoneNumber || rawBody.phone ? String(rawBody.phoneNumber || rawBody.phone).trim().slice(0, 30) : null;
+  const inputRefCode = String(rawBody.referral_code || rawBody.referralCode || rawBody.ref || '').trim().slice(0, 40);
 
   if (!username || !email || !password || !firstName || !lastName) {
     return res.status(400).json({
       success: false,
       message: 'All fields are required'
+    });
+  }
+
+  if (!EMAIL_REGEX.test(email) || email.length > 254) {
+    return res.status(400).json({
+      success: false,
+      message: 'Please provide a valid email address'
+    });
+  }
+
+  if (!USERNAME_REGEX.test(username)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Username must be 3-40 characters and contain only letters, numbers, dots, underscores, or hyphens'
+    });
+  }
+
+  if (password.length < 8 || password.length > 128) {
+    return res.status(400).json({
+      success: false,
+      message: 'Password must be between 8 and 128 characters long'
+    });
+  }
+
+  if (!JWT_SECRET) {
+    return res.status(503).json({
+      success: false,
+      message: 'Authentication service is not configured'
     });
   }
 
@@ -141,6 +165,7 @@ router.post(['/signup', '/register'], async (req, res) => {
     }
 
     const token = jwt.sign({ id: newUser.id, email: newUser.email, role: 'user' }, JWT_SECRET, { expiresIn: '7d' });
+    setAuthCookie(res, token);
 
     const finalRefCode = newUser.referral_code || newUserRefCode;
     const publicBaseUrl = String(process.env.PUBLIC_SITE_URL || 'https://nuraxq.com').replace(/\/+$/, '');
@@ -207,8 +232,23 @@ router.post('/login', async (req, res) => {
       });
     }
 
+    if (user.is_suspended || user.isSuspended) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account has been suspended. Please contact support.'
+      });
+    }
+
+    if (!JWT_SECRET) {
+      return res.status(503).json({
+        success: false,
+        message: 'Authentication service is not configured'
+      });
+    }
+
     const userId = String(user.id || user._id);
     const token = jwt.sign({ id: userId, email: user.email, role: user.role || 'user' }, JWT_SECRET, { expiresIn: '7d' });
+    setAuthCookie(res, token);
 
     // Ensure persistent referral code exists for older accounts
     const refCode = await db.ensureUserReferralCode(user.id || user._id, user.username);
@@ -364,6 +404,12 @@ router.post('/reset-password', async (req, res) => {
     console.error('Reset password error:', err);
     return res.status(500).json({ message: 'Failed to reset password. Please try again.' });
   }
+});
+
+// POST /api/auth/logout
+router.post('/logout', (req, res) => {
+  clearAuthCookie(res);
+  return res.status(200).json({ success: true, message: 'Logged out successfully' });
 });
 
 module.exports = router;

@@ -5,9 +5,12 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "build": "echo 'No build step required'",
+    "build": "npm run security:check",
     "dev": "node server.js",
-    "create-admin": "node scripts/create-admin.js"
+    "create-admin": "node scripts/create-admin.js",
+    "security:check": "node scripts/security-check.js",
+    "test:security": "node tests/test-security-audit.js",
+    "test:wallet": "node tests/test-wallet-isolation.js"
   },
   "engines": {
     "node": ">=18.0.0"

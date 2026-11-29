@@ -1,0 +1,41 @@
+# NuraXQ Apache / cPanel / LiteSpeed Security Configuration
+Options -Indexes
+
+# 1. Force HTTPS
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+  # 2. Block all dotfiles & hidden directories (.env, .git, .vscode, etc.)
+  RewriteRule (^|/)\. - [F,L]
+
+  # 3. Block backend source directories & internal files
+  RewriteRule ^(routes|middleware|scripts|tests|scratch|dotenv-project|functions|node_modules|docs|primes)(/|$) - [F,L]
+  RewriteRule ^(server\.js|server-notify\.js|db\.js|fivesim\.js|webpushr-service\.js|package\.json|package-lock\.json|render\.yaml|verify_system\.js|test[-_].*\.js)$ - [F,L]
+</IfModule>
+
+# 4. Block sensitive extensions (env, backups, sql, logs, source maps, keys, docs)
+<FilesMatch "(^\.|\.(env|bak|backup|old|orig|save|swp|sql|sqlite|db|log|map|pem|key|crt|p12|pfx|lnk|url|yml|yaml|toml|ini|conf|md|sh|bat|ps1)$)">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# 5. Security Response Headers
+<IfModule mod_headers.c>
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), interest-cohort=()"
+  Header always set Cross-Origin-Opener-Policy "same-origin-allow-popups"
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://js.paystack.co https://cdn.webpushr.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; font-src 'self' data: https://fonts.gstatic.com https://unpkg.com; img-src 'self' data: blob: https:; connect-src 'self' https://api.nuraxq.com https://www.nuraxq.com https://nuraxq.com https://nurasms-api.onrender.com https://api.paystack.co https://js.paystack.co https://checkout.paystack.com https://cdn.webpushr.com https://api.webpushr.com; frame-src 'self' https://checkout.paystack.com https://js.paystack.co; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.paystack.com; upgrade-insecure-requests"
+  Header always unset X-Powered-By
+  Header always unset Server
+</IfModule>

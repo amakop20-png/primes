@@ -1,14 +1,85 @@
 # Render Infrastructure as Code Blueprint
 # Reference: https://render.com/docs/blueprint-spec
 services:
-  # Static Frontend Site for Testing & Review
+  # Static Frontend Site
   - type: static
     name: nuraxq-frontend
     plan: free
     region: oregon
     branch: main
     publishPath: .
+    headers:
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains; preload
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=(), interest-cohort=()
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' 'unsafe-inline' https://js.paystack.co https://cdn.webpushr.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; font-src 'self' data: https://fonts.gstatic.com https://unpkg.com; img-src 'self' data: blob: https:; connect-src 'self' https://api.nuraxq.com https://www.nuraxq.com https://nuraxq.com https://nurasms-api.onrender.com https://api.paystack.co https://js.paystack.co https://checkout.paystack.com https://cdn.webpushr.com https://api.webpushr.com; frame-src 'self' https://checkout.paystack.com https://js.paystack.co; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https://checkout.paystack.com; upgrade-insecure-requests"
     routes:
+      # Block public access to dotfiles, Git metadata, backend files, configs, and scripts
+      - type: rewrite
+        source: /.env
+        destination: /404.html
+      - type: rewrite
+        source: /.env.*
+        destination: /404.html
+      - type: rewrite
+        source: /.git/*
+        destination: /404.html
+      - type: rewrite
+        source: /.git
+        destination: /404.html
+      - type: rewrite
+        source: /server.js
+        destination: /404.html
+      - type: rewrite
+        source: /server-notify.js
+        destination: /404.html
+      - type: rewrite
+        source: /db.js
+        destination: /404.html
+      - type: rewrite
+        source: /fivesim.js
+        destination: /404.html
+      - type: rewrite
+        source: /webpushr-service.js
+        destination: /404.html
+      - type: rewrite
+        source: /package.json
+        destination: /404.html
+      - type: rewrite
+        source: /package-lock.json
+        destination: /404.html
+      - type: rewrite
+        source: /render.yaml
+        destination: /404.html
+      - type: rewrite
+        source: /routes/*
+        destination: /404.html
+      - type: rewrite
+        source: /middleware/*
+        destination: /404.html
+      - type: rewrite
+        source: /scripts/*
+        destination: /404.html
+      - type: rewrite
+        source: /tests/*
+        destination: /404.html
+      - type: rewrite
+        source: /scratch/*
+        destination: /404.html
       - type: rewrite
         source: /
         destination: /buy.html
@@ -20,7 +91,7 @@ services:
     plan: free
     region: oregon
     branch: main
-    buildCommand: npm install
+    buildCommand: npm install && npm run security:check
     startCommand: node server.js
     healthCheckPath: /api/health
     envVars:
@@ -30,15 +101,25 @@ services:
         value: 10000
       - key: API_BASE_URL
         sync: false
+      - key: ALLOWED_ORIGINS
+        value: https://www.nuraxq.com,https://nuraxq.com,https://api.nuraxq.com,https://nuraxq-frontend.onrender.com
+      - key: DATABASE_URL
+        sync: false
       - key: MONGODB_URI
         sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: ADMIN_SETUP_KEY
         sync: false
+      - key: NOTIFY_API_SECRET
+        generateValue: true
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
       - key: FIVESIM_API_TOKEN
         sync: false
       - key: WEBPUSHR_KEY
         sync: false
       - key: WEBPUSHR_AUTH_TOKEN
+        sync: false
+      - key: RESEND_API_KEY
         sync: false
