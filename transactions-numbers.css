@@ -1236,11 +1236,14 @@ body:not(.dark-theme) .tn-otp-box {
   }
 
   body.my-numbers-page #aside .sidebar-brand-link {
-    width: 185px !important;
-    max-width: 195px !important;
-    min-width: 150px !important;
+    width: 164px !important;
+    max-width: calc(100% - 48px) !important;
+    min-width: 124px !important;
     height: 46px !important;
     max-height: 46px !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
     overflow: hidden !important;
     display: inline-flex !important;
     align-items: center !important;
@@ -1250,7 +1253,7 @@ body:not(.dark-theme) .tn-otp-box {
   body.my-numbers-page #aside .sidebar-logo {
     width: auto !important;
     max-width: none !important;
-    height: 168px !important;
+    height: 158px !important;
     max-height: none !important;
     object-fit: contain !important;
     flex-shrink: 0 !important;
