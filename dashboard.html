@@ -884,14 +884,15 @@
 
       <!-- Referral & Rewards Section -->
       <section class="referral-section" id="referralSection">
-        <div class="nura-ref-referral-card activities-card referral-card wfin-referral-card">
+        <!-- Card 1: Rewards Program Summary -->
+        <div class="nura-ref-referral-card activities-card referral-card wfin-referral-card wfin-referral-summary-card">
           <div class="nura-wallet-facet-bg"></div>
           <div class="wfin-referral-content">
-            <!-- Row 1: Header & Referrals Count -->
+            <!-- Row 1: Rewards Program Title -->
             <div class="wfin-header-row">
               <div class="wfin-brand-meta">
-                <i class="ph ph-gift" style="font-size: 18px; color: #fff;"></i>
-                <span class="wfin-label-title" style="color:rgba(255,255,255,0.92);">Rewards Program</span>
+                <i class="ph ph-gift" style="font-size: 20px; color: #fff;"></i>
+                <span class="wfin-label-title" style="color:rgba(255,255,255,0.95);">Rewards Program</span>
               </div>
               <div class="wfin-ref-header-right">
                 <span class="wfin-ref-count-pill" title="Total successful referrals">
@@ -913,16 +914,21 @@
               </div>
               <div class="wfin-secondary-row">
                 <span class="wfin-sub-note">Earn <strong>₦200</strong> for every friend who signs up with your code — unlimited uses, never expires.</span>
-                <span id="displayReferredBy" class="wfin-ref-meta-line">Referred by: —</span>
+                <span id="displayReferredBy" class="wfin-ref-meta-line">Not referred by anyone</span>
                 <span id="referralStatusMsg" class="wfin-ref-status-msg" style="display:none;"></span>
               </div>
             </div>
+          </div>
+        </div>
 
-            <!-- Row 3: Prominent Referral Code + Copy & Share Actions -->
+        <!-- Card 2: Referral Code & Share Actions -->
+        <div class="nura-ref-referral-card activities-card referral-card wfin-referral-card wfin-referral-code-card">
+          <div class="nura-wallet-facet-bg"></div>
+          <div class="wfin-referral-content">
             <div class="wfin-ref-footer">
               <div class="wfin-referral-bar">
                 <div class="wfin-ref-code-wrap" title="Your authenticated NuraXQ referral code">
-                  <span class="wfin-ref-tag">CODE</span>
+                  <span class="wfin-ref-tag" style="display:none;">CODE</span>
                   <span id="displayReferralCode" class="wfin-ref-code">—</span>
                 </div>
                 <button type="button" id="btnCopyReferral" class="wfin-btn-copy btn-copy-ref-badge" onclick="copyReferralCode()" title="Copy referral code">
