@@ -2899,7 +2899,41 @@ body.dark-theme aside .top a.active {
   color: #C4B5FD !important;
 }
 
-/* ── Sidebar Community Links (JOIN OUR COMMUNITY) ── */
+/* ── Sidebar Community & Support Section ── */
+.sidebar-community-section {
+  margin-top: 8px !important;
+  padding-top: 8px !important;
+  border-top: 1px solid var(--border, rgba(124, 58, 237, 0.14)) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 2px !important;
+  flex-shrink: 0 !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+body.dark-theme .sidebar-community-section {
+  border-top-color: rgba(167, 139, 250, 0.16) !important;
+}
+
+.sidebar-community-section .sidebar-nav-group-label {
+  padding-top: 4px !important;
+}
+
+aside .top a.sidebar-community-link {
+  justify-content: space-between !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+aside .top a.sidebar-community-link span {
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+
 aside .top a.sidebar-community-link .sidebar-community-icon {
   width: 20px !important;
   height: 20px !important;
@@ -2909,31 +2943,40 @@ aside .top a.sidebar-community-link .sidebar-community-icon {
   transition: transform 0.18s ease, opacity 0.18s ease !important;
 }
 
+aside .top a.sidebar-community-whatsapp .sidebar-icon-whatsapp {
+  color: #25D366 !important;
+}
+
 aside .top a.sidebar-community-telegram .sidebar-icon-telegram {
   color: #26A5E4 !important;
 }
 
-aside .top a.sidebar-community-whatsapp .sidebar-icon-whatsapp {
-  color: #25D366 !important;
+aside .top a.sidebar-community-youtube .sidebar-icon-youtube {
+  color: #FF0000 !important;
+}
+
+aside .top a.sidebar-community-link .sidebar-ext-arrow {
+  font-size: 13px !important;
+  width: 16px !important;
+  height: 16px !important;
+  opacity: 0.45 !important;
+  margin-left: auto !important;
+  flex-shrink: 0 !important;
+  transition: opacity 0.18s ease, transform 0.18s ease, color 0.18s ease !important;
 }
 
 aside .top a.sidebar-community-link:hover .sidebar-community-icon {
   transform: scale(1.08) !important;
 }
 
-aside .top a.sidebar-community-link.is-pending {
-  opacity: 0.72 !important;
-  cursor: default !important;
+aside .top a.sidebar-community-link:hover .sidebar-ext-arrow {
+  opacity: 1 !important;
+  transform: translate(1px, -1px) !important;
+  color: var(--primary, #7C3AED) !important;
 }
 
-aside .top a.sidebar-community-link.is-pending:hover {
-  background: transparent !important;
-  color: var(--text-sidebar, var(--text)) !important;
-}
-
-body.dark-theme aside .top a.sidebar-community-link.is-pending:hover {
-  background: transparent !important;
-  color: var(--text-muted, #A5B4FC) !important;
+body.dark-theme aside .top a.sidebar-community-link:hover .sidebar-ext-arrow {
+  color: #C4B5FD !important;
 }
 
 /* ── Mode Tag (Theme Switcher positioned next to Logout) ── */
