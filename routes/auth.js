@@ -336,6 +336,99 @@ function resolveResendFromEmail() {
   return raw;
 }
 
+// ── Password reset helpers (link token + 6-digit email verification code) ──
+const crypto = require('crypto');
+const RESET_LINK_TTL_MS = 60 * 60 * 1000; // 1 hour (Section 3.4)
+const RESET_CODE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const RESET_CODE_HMAC_KEY = JWT_SECRET || crypto.randomBytes(32).toString('hex');
+
+function sha256Hex(value) {
+  return crypto.createHash('sha256').update(String(value)).digest('hex');
+}
+
+// Codes are stored as a keyed HMAC so a stored code hash can never be replayed as a raw reset token
+function hashResetCode(userId, code) {
+  return crypto.createHmac('sha256', RESET_CODE_HMAC_KEY).update(`reset-code:${userId}:${code}`).digest('hex');
+}
+
+function maskEmailAddress(email) {
+  const e = String(email || '');
+  if (!e.includes('@')) return 'your email address';
+  const [name, domain] = e.split('@');
+  return `${name.charAt(0)}***@${domain}`;
+}
+
+async function issuePasswordReset(user, fallbackEmail) {
+  const userId = user.id || user._id;
+  const toEmail = user.email || fallbackEmail;
+
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  await db.createPasswordResetToken(userId, toEmail, sha256Hex(rawToken), Date.now() + RESET_LINK_TTL_MS);
+
+  let code = null;
+  for (let attempt = 0; attempt < 3 && !code; attempt++) {
+    const candidate = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    try {
+      await db.createPasswordResetToken(userId, toEmail, hashResetCode(userId, candidate), Date.now() + RESET_CODE_TTL_MS);
+      code = candidate;
+    } catch (_) { /* extremely rare hash collision with an older code — retry */ }
+  }
+
+  const resetLink = `${resolvePublicSiteUrl()}/reset-password.html?token=${encodeURIComponent(rawToken)}`;
+
+  // Send email via Resend if RESEND_API_KEY is configured
+  if (process.env.RESEND_API_KEY) {
+    try {
+      const axios = require('axios');
+      const codeText = code ? `Your NuraXQ verification code is: ${code}\n\nThis code expires in 15 minutes.\n\n` : '';
+      const codeHtml = code ? `
+                <p>Your NuraXQ verification code is:</p>
+                <p style="font-size: 30px; font-weight: 700; letter-spacing: 8px; color: #6B21A8; margin: 12px 0 4px;">${code}</p>
+                <p style="font-size: 12px; color: #6B7280; margin-top: 0;">This code expires in 15 minutes.</p>` : '';
+      await axios.post('https://api.resend.com/emails', {
+        from: resolveResendFromEmail(),
+        to: [toEmail],
+        subject: 'NuraXQ Password Reset',
+        text: `NuraXQ Password Reset\n\nWe received a request to reset the password for your NuraXQ account.\n\n${codeText}Reset your password: ${resetLink}\n\nThis link expires in 1 hour. If you did not request this, you can safely ignore this email.`,
+        html: `
+              <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; color: #10141F;">
+                <h2 style="color: #6B21A8; margin-bottom: 12px;">NuraXQ Password Reset</h2>
+                <p>We received a request to reset the password for your NuraXQ account.</p>${codeHtml}
+                <p style="margin: 24px 0;">
+                  <a href="${resetLink}" style="display: inline-block; padding: 12px 24px; background-color: #6B21A8; color: #FFFFFF; text-decoration: none; border-radius: 8px; font-weight: 600;">Reset NuraXQ Password</a>
+                </p>
+                <p style="font-size: 13px; color: #5C6272;">If the button does not work, copy and paste this link into your browser:<br><a href="${resetLink}">${resetLink}</a></p>
+                <p style="font-size: 12px; color: #6B7280; margin-top: 20px;">This link expires in 1 hour. If you did not request a password reset for your NuraXQ account, you can safely ignore this email.</p>
+              </div>
+            `
+      }, {
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        timeout: 10000
+      });
+    } catch (emailErr) {
+      console.error('[Forgot Password] Resend email delivery failed:', emailErr.message);
+    }
+  }
+}
+
+// Resolve the user from either a reset link token or an email/username identifier
+async function resolveResetUser(rawToken, identifier) {
+  if (rawToken) {
+    const rec = await db.findValidPasswordResetToken(sha256Hex(rawToken));
+    if (!rec) return { error: 'This password reset link is invalid or has expired. Please request a new one.' };
+    return { userId: rec.user_id, email: rec.email };
+  }
+  if (identifier) {
+    const user = await db.findUserByEmailOrUsername(identifier);
+    if (!user) return { userId: null, email: null };
+    return { userId: user.id || user._id, email: user.email, user };
+  }
+  return { error: 'Reset link or email address is required.' };
+}
+
 // POST /api/forgot-password or /api/auth/forgot-password (Section 3.3)
 router.post('/forgot-password', async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
@@ -348,53 +441,81 @@ router.post('/forgot-password', async (req, res) => {
   try {
     const user = await db.findUserByEmailOrUsername(email);
     if (user) {
-      const crypto = require('crypto');
-      const rawToken = crypto.randomBytes(32).toString('hex');
-      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-      const expiresAt = Date.now() + 60 * 60 * 1000; // 1 hour (Section 3.4)
-
-      await db.createPasswordResetToken(user.id || user._id, user.email || email, tokenHash, expiresAt);
-
-      const publicBaseUrl = resolvePublicSiteUrl();
-      const resetLink = `${publicBaseUrl}/reset-password.html?token=${encodeURIComponent(rawToken)}`;
-
-      // Send email via Resend if RESEND_API_KEY is configured
-      if (process.env.RESEND_API_KEY) {
-        try {
-          const axios = require('axios');
-          await axios.post('https://api.resend.com/emails', {
-            from: resolveResendFromEmail(),
-            to: [user.email || email],
-            subject: 'NuraXQ Password Reset',
-            text: `NuraXQ Password Reset\n\nA password reset link has been sent to your email address. Please check your inbox and follow the link to reset your password.\n\nReset your password: ${resetLink}\n\nThis link expires in 1 hour. If you did not request this, you can safely ignore this email.`,
-            html: `
-              <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; color: #10141F;">
-                <h2 style="color: #6B21A8; margin-bottom: 12px;">NuraXQ Password Reset</h2>
-                <p>A password reset link has been sent to your email address. Please check your inbox and follow the link to reset your password.</p>
-                <p style="margin: 24px 0;">
-                  <a href="${resetLink}" style="display: inline-block; padding: 12px 24px; background-color: #6B21A8; color: #FFFFFF; text-decoration: none; border-radius: 8px; font-weight: 600;">Reset NuraXQ Password</a>
-                </p>
-                <p style="font-size: 13px; color: #5C6272;">If the button does not work, copy and paste this link into your browser:<br><a href="${resetLink}">${resetLink}</a></p>
-                <p style="font-size: 12px; color: #6B7280; margin-top: 20px;">This link expires in 1 hour. If you did not request a password reset for your NuraXQ account, you can safely ignore this email.</p>
-              </div>
-            `
-          }, {
-            headers: {
-              Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-              'Content-Type': 'application/json'
-            },
-            timeout: 10000
-          });
-        } catch (emailErr) {
-          console.error('[Forgot Password] Resend email delivery failed:', emailErr.message);
-        }
-      }
+      await issuePasswordReset(user, email);
     }
 
     // Always return 200 with the exact same message to prevent account enumeration
-    return res.status(200).json({ message: genericMessage });
+    return res.status(200).json({ message: genericMessage, codeSent: true });
   } catch (err) {
     console.error('Forgot password error:', err);
+    return res.status(200).json({ message: genericMessage });
+  }
+});
+
+// POST /api/verify-reset-code or /api/auth/verify-reset-code
+// Body: { code, token } (from reset link) or { code, identifier } (email/username)
+// With { token, check: true } it only validates the link and reports that a code is required.
+router.post('/verify-reset-code', async (req, res) => {
+  const rawToken = String(req.body?.token || '').trim();
+  const identifier = String(req.body?.identifier || req.body?.email || '').trim().toLowerCase();
+  const code = String(req.body?.code || '').replace(/\D/g, '');
+  const invalidCodeMessage = 'Invalid or expired verification code.';
+
+  try {
+    const resolved = await resolveResetUser(rawToken, identifier);
+    if (resolved.error) {
+      return res.status(400).json({ message: resolved.error });
+    }
+
+    if (req.body?.check === true) {
+      if (!rawToken) return res.status(400).json({ message: 'Reset link is required.' });
+      return res.status(200).json({ valid: true, codeRequired: true, email: maskEmailAddress(resolved.email) });
+    }
+
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({ message: 'Please enter the 6-digit verification code.' });
+    }
+    if (!resolved.userId) {
+      return res.status(400).json({ message: invalidCodeMessage });
+    }
+
+    const codeHash = hashResetCode(resolved.userId, code);
+    const codeRecord = await db.findValidPasswordResetToken(codeHash);
+    if (!codeRecord || String(codeRecord.user_id) !== String(resolved.userId)) {
+      return res.status(400).json({ message: invalidCodeMessage });
+    }
+    await db.markPasswordResetTokenUsed(codeHash);
+
+    // Issue a short-lived reset token consumed by the existing /reset-password endpoint
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    await db.createPasswordResetToken(resolved.userId, resolved.email || codeRecord.email, sha256Hex(resetToken), Date.now() + RESET_CODE_TTL_MS);
+
+    return res.status(200).json({ message: 'Verification code confirmed.', resetToken, token: resetToken });
+  } catch (err) {
+    console.error('Verify reset code error:', err);
+    return res.status(500).json({ message: 'Failed to verify code. Please try again.' });
+  }
+});
+
+// POST /api/resend-reset-code or /api/auth/resend-reset-code
+// Body: { token } (from reset link) or { identifier } (email/username)
+router.post('/resend-reset-code', async (req, res) => {
+  const rawToken = String(req.body?.token || '').trim();
+  const identifier = String(req.body?.identifier || req.body?.email || '').trim().toLowerCase();
+  const genericMessage = 'A new verification code has been sent to your email address.';
+
+  try {
+    const resolved = await resolveResetUser(rawToken, identifier);
+    if (resolved.error) {
+      return res.status(400).json({ message: resolved.error });
+    }
+    if (resolved.userId) {
+      const user = resolved.user || await db.findUserById(resolved.userId) || { id: resolved.userId, email: resolved.email };
+      await issuePasswordReset(user, resolved.email);
+    }
+    return res.status(200).json({ message: genericMessage, email: rawToken ? maskEmailAddress(resolved.email) : undefined });
+  } catch (err) {
+    console.error('Resend reset code error:', err);
     return res.status(200).json({ message: genericMessage });
   }
 });

@@ -38,7 +38,7 @@ app.use(sanitizeRequest);
 
 // 4. General API rate limiting & targeted brute-force / wallet protection
 app.use('/api', apiRateLimiter);
-app.use(['/api/login', '/api/auth/login', '/api/admin/auth/login', '/api/admin/auth/register', '/api/forgot-password', '/api/auth/forgot-password', '/api/reset-password', '/api/auth/reset-password'], authRateLimiter);
+app.use(['/api/login', '/api/auth/login', '/api/admin/auth/login', '/api/admin/auth/register', '/api/forgot-password', '/api/auth/forgot-password', '/api/reset-password', '/api/auth/reset-password', '/api/verify-reset-code', '/api/auth/verify-reset-code', '/api/resend-reset-code', '/api/auth/resend-reset-code'], authRateLimiter);
 app.use(['/api/signup', '/api/register', '/api/auth/signup', '/api/auth/register'], signupRateLimiter);
 app.use(['/api/buy/activation', '/api/wallet/recharge', '/api/recharge', '/api/verify-payment'], walletRateLimiter);
 
@@ -143,6 +143,16 @@ app.post('/api/forgot-password', (req, res) => {
 
 app.post('/api/reset-password', (req, res) => {
   req.url = '/reset-password';
+  authRoutes(req, res);
+});
+
+app.post('/api/verify-reset-code', (req, res) => {
+  req.url = '/verify-reset-code';
+  authRoutes(req, res);
+});
+
+app.post('/api/resend-reset-code', (req, res) => {
+  req.url = '/resend-reset-code';
   authRoutes(req, res);
 });
 
